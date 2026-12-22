@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Dataset & Artifacts (Corel-1K giữ local; sample_images & metadata.csv được track)
+Corel-1K/
+dataset/corel-1k/
+artifacts/*.npz
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.planning/
