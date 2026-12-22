@@ -66,6 +66,8 @@ Histogram được chuẩn hóa L1: `h / sum(h)`. Trường hợp không có gra
 
 `compute_gradient_orientation_histogram()` nhận trực tiếp magnitude và orientation. `compute_global_edge_histogram()` là hàm tiện ích cấp ảnh, gọi Sobel rồi tạo histogram toàn ảnh.
 
+Global histogram không phải nguồn thông tin độc lập với các histogram không gian: nếu cộng các histogram ở 16 ô sau khi đã cân theo tổng magnitude từng ô, ta thu được cùng histogram hướng toàn ảnh (ngoại trừ sai số số học). Block 8D được giữ để biểu diễn trực tiếp phần tổng hợp đó trong vector cuối và do đó tái trọng số hướng gradient tổng thể; khi so sánh vector, ảnh hưởng tổng hợp của hướng gradient được thể hiện ở cả block không gian lẫn block global.
+
 ### Spatial Gradient Orientation Histogram
 
 Ảnh gradient được chia thành lưới `4×4`. Với mỗi ô, code tính histogram 8 bins; histogram trong ô được chuẩn hóa L1 rồi nhân với tỷ lệ tổng magnitude của ô trên tổng magnitude toàn ảnh. 16 histogram được ghép theo thứ tự hàng trước, cột sau:
@@ -104,6 +106,16 @@ Vector gồm ba block, mỗi block được chuẩn hóa phù hợp rồi gán t
 
 Sau khi ghép, toàn vector tiếp tục được chuẩn hóa L1 nếu có giá trị khác 0. Ảnh đồng nhất có vector zero 152 chiều. Mọi đầu ra đều là vector một chiều `np.float32`.
 
+Với ảnh có gradient, có thể viết phép ghép trước bước hiệu chỉnh L1 cuối là:
+
+$$
+v = \left[\frac{1}{3}H_{\text{spatial}},
+          \frac{1}{3}\frac{d}{\lVert d\rVert_1},
+          \frac{1}{3}H_{\text{global}}\right]
+$$
+
+Trong đó `H_spatial` và `H_global` có tổng L1 bằng 1, còn `d` là 16 mật độ Canny thô. Mỗi block vì thế đóng góp tổng khối bằng `1/3`; bước chuẩn hóa vector cuối xử lý sai số làm tròn. Nếu không có gradient và không có pixel Canny, kết quả giữ nguyên vector zero.
+
 ## 3. Thiết kế module
 
 ### Cấu trúc và hàm
@@ -129,11 +141,11 @@ Sau khi ghép, toàn vector tiếp tục được chuẩn hóa L1 nếu có giá
 | Cài đặt phát hiện biên | Hoàn thành | Gaussian Blur, Canny, Sobel; đã chạy trên 1.000 ảnh thật. |
 | Xây dựng vector đặc trưng hình dạng | Hoàn thành | `extract_features()` trả 152 chiều, cùng kích thước trên toàn bộ ảnh đã lập chỉ mục. |
 | Chuẩn hóa vector | Hoàn thành | Các block histogram/density được chuẩn hóa; vector không zero có tổng L1 bằng 1. |
-| Unit test | Hoàn thành | 43 Edge tests pass; toàn suite có một lỗi fixture dimension ngoài phạm vi Edge. |
+| Unit test | Hoàn thành | 44 Edge tests pass; toàn suite có một lỗi fixture dimension ngoài phạm vi Edge. |
 | Xuất ảnh minh họa biên | Hoàn thành | `visualize_edges()` tạo montage, lưu file và có hình Corel thật trong tài liệu. |
 | Mã nguồn độc lập bàn giao | Hoàn thành | Module chính và test độc lập nằm trong `src/features/edge.py` và `tests/test_edge.py`. |
 | Giải thích thuật toán, tham số, đầu ra | Hoàn thành | Các mục 2–4 ở tài liệu này. |
-| Tương thích giao diện chung | Cần kiểm tra thêm | `build_index`/Edge search với vector 152D chạy được; fixture tích hợp cũ còn 128D và app chưa chạy được do thiếu Streamlit trong môi trường. |
+| Tương thích giao diện chung | Một phần | Đã chạy build index và Edge search trên index 152D; fixture tích hợp trong `tests/test_core_pipeline.py` còn 128D. `src/retrieval/distance.py` vẫn đánh dấu stub, nên lượt search chỉ kiểm tra đường đi và kích thước, không xác nhận công thức Chi-square. |
 
 ## 4. Ví dụ trực quan hóa
 
@@ -153,13 +165,13 @@ Lệnh đã chạy:
 pytest tests/test_edge.py -v
 ```
 
-Kết quả: **43 passed, 0 failed**. Test bao gồm Gaussian Blur, Canny, hướng Sobel, magnitude/orientation, histogram, mật độ không gian, kích thước/dtype/chuẩn hóa `extract_features()`, và visualization (render, lưu PNG, bảo toàn input, input/đuôi file không hợp lệ).
+Kết quả: **44 passed, 0 failed**. Test bao gồm Gaussian Blur, Canny, hướng Sobel, magnitude/orientation, histogram, mật độ không gian (một và nhiều vùng biên), kích thước/dtype/chuẩn hóa `extract_features()`, và visualization (render, lưu PNG, bảo toàn input, input/đuôi file không hợp lệ).
 
 ### Tích hợp `preprocessing`, `build_index`, `FeatureIndex` và `search`
 
 `preprocess_image()` cung cấp ảnh grayscale `uint8`, `128×128`, đúng hợp đồng đầu vào Edge. `build_index.py` gom các đầu ra bằng `np.vstack` mà không đặt cố định chiều Edge; `search.py` cũng dùng ma trận Edge trong index để tính khoảng cách, không có hằng số chiều 128 trong logic tìm kiếm.
 
-Đã chạy `build_feature_index()` với toàn bộ dataset, lưu index tạm, nạp lại bằng `FeatureIndex.load()` và tìm kiếm chế độ Edge. Index có `edge_features.shape == (1000, 152)`, dtype `float32`; Edge search trả đủ Top-5 và loại được ảnh truy vấn. Index tạm được tạo ngoài repository và tự dọn sau kiểm thử.
+Đã chạy `build_feature_index()` với toàn bộ dataset, lưu index tạm, nạp lại bằng `FeatureIndex.load()` và tìm kiếm chế độ Edge. Index có `edge_features.shape == (1000, 152)`, dtype `float32`; Edge search trả đủ Top-5 và loại được ảnh truy vấn. Index tạm được tạo ngoài repository và tự dọn sau kiểm thử. Đây là xác nhận tương thích kích thước và luồng gọi; `distance.py` hiện là stub nên kết quả khoảng cách không đại diện cho Chi-square đã hoàn thiện.
 
 LBP/Gabor vẫn là stub trong repository hiện tại; lượt chạy này xác nhận lập chỉ mục và tìm kiếm theo Edge trên ảnh thật, không dùng để đánh giá chế độ combined.
 
@@ -172,7 +184,7 @@ Không thể import `app.py` trong môi trường hiện tại vì `streamlit` c
 - Build index đã đọc/tiền xử lý được cả 1.000 ảnh; không phát sinh vector Edge zero trên tập này.
 - Toàn bộ vector có 152 chiều, `float32`, hữu hạn, không âm; tổng L1 bằng 1.
 - Đã kiểm tra riêng 10 ảnh đại diện (mỗi danh mục một ảnh); cả 10 histogram Edge khác nhau.
-- Thời gian trích xuất Edge trung bình trong lượt lập chỉ mục: **8,395 ms/ảnh**, P95 **17,291 ms/ảnh**. Lập chỉ mục toàn bộ mất **24,704 s**; thời gian Edge query/search Top-5 đo được **31,671 ms**. Đây là số đo của môi trường kiểm tra hiện tại, không phải benchmark cố định.
+- Trong lượt đo ngày 2026-12-22, tiền xử lý và trích xuất Edge trên 1.000 ảnh mất **16,876 s** (trung bình **16,876 ms/ảnh**); build index cả Edge/LBP/Gabor mất **18,654 s**; Edge query/search Top-5 mất **35,902 ms**. Đây là một lần đo trên môi trường hiện tại, không phải benchmark cố định. Search chạy được về mặt kỹ thuật nhưng dùng `src/retrieval/distance.py` đang đánh dấu stub.
 
 ### Toàn bộ test suite
 
@@ -182,7 +194,7 @@ Lệnh đã chạy:
 pytest -v
 ```
 
-Kết quả: **51 passed, 1 failed, 2 skipped**.
+Kết quả: **52 passed, 1 failed, 2 skipped**.
 
 - **FAIL:** `tests/test_core_pipeline.py::test_search_excludes_query_image_id_and_returns_top_k` tạo fixture `edge_features` kích thước `(5,128)`, trong khi `extract_features()` hiện trả 152 chiều. Lỗi thực tế: `Dimension mismatch: 152 vs 128`.
 - **SKIP:** test hành vi LBP và Gabor đang skip vì hai module đó vẫn là stub.
@@ -277,7 +289,7 @@ File phụ trách chính:
 
 Tài liệu và hình minh họa bàn giao:
 
-- `docs/EDGE_MEMBER_2.md`
+- `docs/EDGE.md`
 - `docs/images/edge_visualization_corel_africans_0.png`
 
 ## 9. Kết luận nghiệm thu

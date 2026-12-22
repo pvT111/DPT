@@ -281,6 +281,22 @@ def test_spatial_edge_density_matches_canny_pixel_ratio():
     assert np.all(np.isfinite(density))
 
 
+def test_extract_features_preserves_multiple_spatial_edge_regions():
+    img = np.zeros((128, 128), dtype=np.uint8)
+    for top, left in ((8, 8), (8, 40), (72, 8), (72, 40)):
+        img[top : top + 16, left : left + 16] = 255
+
+    density = compute_spatial_edge_density(img)
+    features = extract_features(img)
+
+    assert np.count_nonzero(density) >= 4
+    assert np.all((density >= 0) & (density <= 1))
+    assert features.shape == (FEATURE_DIM,)
+    assert features.dtype == np.float32
+    assert np.all(np.isfinite(features))
+    assert np.all(features >= 0)
+
+
 @pytest.mark.parametrize(
     ("image", "error"),
     [

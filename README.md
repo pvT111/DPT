@@ -24,6 +24,8 @@ Dự án tìm kiếm ảnh tương tự theo nội dung (Content-Based Image Ret
 
 Edge nhận ảnh grayscale `uint8` kích thước `128×128` đã qua `preprocess_image()` và trả vector `np.float32` một chiều, 152 phần tử. Vector gồm spatial gradient orientation histogram (128), spatial edge density (16) và global edge histogram (8).
 
+`128×128` là kích thước ảnh đầu vào, không phải số chiều đặc trưng. Global Edge Histogram tóm tắt hướng gradient toàn ảnh và có quan hệ toán học với phép cộng histogram không gian theo các ô; nó không phải nguồn thông tin độc lập. Giữ block 8D này làm tăng trọng số hướng gradient tổng thể bên cạnh biểu diễn không gian 128D và mật độ biên 16D. Hiện ba block có trọng số bằng nhau sau chuẩn hóa L1; chưa có đối chứng thực nghiệm để kết luận cấu hình này tốt hơn cấu hình khác.
+
 ```python
 from pathlib import Path
 
@@ -42,7 +44,7 @@ Chạy kiểm thử Edge độc lập:
 pytest tests/test_edge.py -v
 ```
 
-Thiết kế thuật toán, chuẩn hóa, kết quả kiểm thử và ví dụ trực quan hóa được mô tả trong [tài liệu bàn giao Edge](docs/EDGE_MEMBER_2.md).
+Thiết kế thuật toán, chuẩn hóa, kết quả kiểm thử và ví dụ trực quan hóa được mô tả trong [tài liệu bàn giao Edge](docs/EDGE.md).
 
 ## Hướng dẫn chạy
 
