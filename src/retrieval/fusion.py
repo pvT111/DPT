@@ -1,4 +1,4 @@
-"""Multi-feature distance normalization and weighted fusion (Tài - Nhóm trưởng)."""
+"""Chuẩn hóa khoảng cách Min-Max và kết hợp 3 đặc trưng theo trọng số."""
 
 from __future__ import annotations
 
@@ -6,29 +6,23 @@ import numpy as np
 
 
 def minmax_normalize(distances: np.ndarray, eps: float = 1e-12) -> np.ndarray:
-    """Normalize a 1D distance vector to [0, 1] using Min-Max scaling."""
-    arr = np.asarray(distances, dtype=np.float64).ravel()
-    if arr.size == 0:
-        return arr
-    d_min = float(np.min(arr))
-    d_max = float(np.max(arr))
-    span = d_max - d_min
-    if span <= eps:
-        return np.zeros_like(arr, dtype=np.float64)
-    return (arr - d_min) / (span + eps)
+    """Đưa vector khoảng cách về đoạn [0, 1]: D_norm = (D - min) / (max - min + eps)."""
+    d = np.asarray(distances, dtype=np.float64).ravel()
+    if d.size == 0:
+        return d
+    d_min, d_max = float(np.min(d)), float(np.max(d))
+    if d_max - d_min <= eps:
+        return np.zeros_like(d)
+    return (d - d_min) / (d_max - d_min + eps)
 
 
-def normalize_weights(
-    alpha: float,
-    beta: float,
-    gamma: float,
-) -> tuple[float, float, float]:
-    """Validate non-negative weights and normalize them to sum to 1.0."""
+def normalize_weights(alpha: float, beta: float, gamma: float) -> tuple[float, float, float]:
+    """Đảm bảo 3 trọng số không âm và có tổng bằng 1."""
     if alpha < 0 or beta < 0 or gamma < 0:
-        raise ValueError("Fusion weights must be non-negative.")
+        raise ValueError("Trọng số không được âm.")
     total = float(alpha + beta + gamma)
     if total <= 1e-12:
-        raise ValueError("At least one fusion weight must be strictly positive.")
+        raise ValueError("Tổng 3 trọng số phải lớn hơn 0.")
     return (float(alpha) / total, float(beta) / total, float(gamma) / total)
 
 
@@ -40,16 +34,9 @@ def fuse_distances(
     beta: float = 1.0 / 3.0,
     gamma: float = 1.0 / 3.0,
 ) -> np.ndarray:
-    """Min-Max normalize each modality distance vector and combine by weighted sum."""
-    e = np.asarray(d_edge, dtype=np.float64).ravel()
-    l = np.asarray(d_lbp, dtype=np.float64).ravel()
-    g = np.asarray(d_gabor, dtype=np.float64).ravel()
-    if not (e.shape == l.shape == g.shape):
-        raise ValueError(
-            f"Distance vectors must have identical shape, got {e.shape}, {l.shape}, {g.shape}"
-        )
+    """Chuẩn hóa Min-Max từng vector khoảng cách rồi tính tổng có trọng số."""
     a, b, c = normalize_weights(alpha, beta, gamma)
-    e_norm = minmax_normalize(e)
-    l_norm = minmax_normalize(l)
-    g_norm = minmax_normalize(g)
-    return (a * e_norm) + (b * l_norm) + (c * g_norm)
+    d_edge_norm = minmax_normalize(d_edge)
+    d_lbp_norm = minmax_normalize(d_lbp)
+    d_gabor_norm = minmax_normalize(d_gabor)
+    return (a * d_edge_norm) + (b * d_lbp_norm) + (c * d_gabor_norm)
