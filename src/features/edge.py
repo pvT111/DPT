@@ -5,8 +5,6 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-IS_STUB = True
-FEATURE_DIM = 128
 IMAGE_SHAPE = (128, 128)
 GAUSSIAN_KERNEL_SIZE = (5, 5)
 GAUSSIAN_SIGMA = 1.0
@@ -14,6 +12,15 @@ CANNY_THRESHOLD_1 = 50
 CANNY_THRESHOLD_2 = 150
 ORIENTATION_HISTOGRAM_BINS = 8
 SPATIAL_GRID_SIZE = 4
+SPATIAL_ORIENTATION_FEATURE_DIM = SPATIAL_GRID_SIZE**2 * ORIENTATION_HISTOGRAM_BINS
+SPATIAL_DENSITY_FEATURE_DIM = SPATIAL_GRID_SIZE**2
+GLOBAL_ORIENTATION_FEATURE_DIM = ORIENTATION_HISTOGRAM_BINS
+FEATURE_DIM = (
+    SPATIAL_ORIENTATION_FEATURE_DIM
+    + SPATIAL_DENSITY_FEATURE_DIM
+    + GLOBAL_ORIENTATION_FEATURE_DIM
+)
+IS_STUB = False
 
 
 def _validate_image(image: np.ndarray) -> None:
@@ -96,9 +103,7 @@ def compute_global_edge_histogram(image: np.ndarray) -> np.ndarray:
     return compute_gradient_orientation_histogram(magnitude, orientation)
 
 
-def compute_spatial_edge_density(image: np.ndarray) -> np.ndarray:
-    """Return Canny edge-pixel densities in row-major order over a 4x4 grid."""
-    edge_map = compute_edge_map(image)
+def _spatial_edge_density_from_map(edge_map: np.ndarray) -> np.ndarray:
     cell_height = IMAGE_SHAPE[0] // SPATIAL_GRID_SIZE
     cell_width = IMAGE_SHAPE[1] // SPATIAL_GRID_SIZE
     grid = (SPATIAL_GRID_SIZE, cell_height, SPATIAL_GRID_SIZE, cell_width)
@@ -106,10 +111,56 @@ def compute_spatial_edge_density(image: np.ndarray) -> np.ndarray:
     return cells.mean(axis=(1, 3), dtype=np.float32).ravel()
 
 
+def compute_spatial_edge_density(image: np.ndarray) -> np.ndarray:
+    """Return Canny edge-pixel densities in row-major order over a 4x4 grid."""
+    return _spatial_edge_density_from_map(compute_edge_map(image))
+
+
 def extract_features(image: np.ndarray) -> np.ndarray:
-    """Temporary feature-extraction stub until the feature commits are complete."""
+    """Extract a normalized 152D shape descriptor from a grayscale image."""
     _validate_image(image)
-    seed = int(np.sum(image, dtype=np.uint64) % (2**31 - 1))
-    rng = np.random.default_rng(seed)
-    vec = rng.random(FEATURE_DIM, dtype=np.float32)
-    return (vec / (vec.sum() + 1e-8)).astype(np.float32).ravel()
+    _, _, magnitude, orientation = compute_sobel_gradients(image)
+
+    cell_height = IMAGE_SHAPE[0] // SPATIAL_GRID_SIZE
+    cell_width = IMAGE_SHAPE[1] // SPATIAL_GRID_SIZE
+    grid_shape = (SPATIAL_GRID_SIZE, cell_height, SPATIAL_GRID_SIZE, cell_width)
+    magnitude_cells = magnitude.reshape(grid_shape)
+    orientation_cells = orientation.reshape(grid_shape)
+    cell_magnitudes = magnitude_cells.sum(axis=(1, 3), dtype=np.float64)
+    total_magnitude = float(cell_magnitudes.sum())
+
+    spatial_histograms = np.zeros(
+        (SPATIAL_GRID_SIZE, SPATIAL_GRID_SIZE, ORIENTATION_HISTOGRAM_BINS),
+        dtype=np.float32,
+    )
+    if total_magnitude > 0.0:
+        for row in range(SPATIAL_GRID_SIZE):
+            for col in range(SPATIAL_GRID_SIZE):
+                cell_histogram = compute_gradient_orientation_histogram(
+                    magnitude_cells[row, :, col, :],
+                    orientation_cells[row, :, col, :],
+                )
+                spatial_histograms[row, col] = (
+                    cell_histogram * (cell_magnitudes[row, col] / total_magnitude)
+                )
+    spatial_histogram = spatial_histograms.ravel()
+
+    edge_map = compute_edge_map(image)
+    density = _spatial_edge_density_from_map(edge_map)
+    density_total = float(density.sum())
+    if density_total > 0.0:
+        density = density / density_total
+
+    global_histogram = compute_gradient_orientation_histogram(magnitude, orientation)
+    group_weight = np.float32(1.0 / 3.0)
+    feature_vector = np.concatenate(
+        (
+            spatial_histogram * group_weight,
+            density * group_weight,
+            global_histogram * group_weight,
+        )
+    ).astype(np.float32)
+    total = float(feature_vector.sum())
+    if total > 0.0:
+        feature_vector /= total
+    return feature_vector

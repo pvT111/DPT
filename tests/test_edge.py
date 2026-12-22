@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 from src.features.edge import (
+    FEATURE_DIM,
+    GLOBAL_ORIENTATION_FEATURE_DIM,
     compute_edge_map,
     compute_global_edge_histogram,
     compute_gradient_orientation_histogram,
@@ -14,6 +16,8 @@ from src.features.edge import (
     extract_features,
     gaussian_blur,
     ORIENTATION_HISTOGRAM_BINS,
+    SPATIAL_DENSITY_FEATURE_DIM,
+    SPATIAL_ORIENTATION_FEATURE_DIM,
     SPATIAL_GRID_SIZE,
 )
 
@@ -23,8 +27,58 @@ def test_edge_feature_contract():
     vec = extract_features(img)
     assert vec.ndim == 1
     assert vec.dtype == np.float32
-    assert vec.size > 0
+    assert vec.size == FEATURE_DIM == 152
     assert np.all(np.isfinite(vec))
+    assert np.all(vec >= 0)
+    assert vec.sum() == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("value", [0, 127, 255])
+def test_extract_features_returns_zero_vector_for_uniform_images(value):
+    img = np.full((128, 128), value, dtype=np.uint8)
+    vec = extract_features(img)
+    assert vec.shape == (FEATURE_DIM,)
+    assert vec.dtype == np.float32
+    assert np.all(np.isfinite(vec))
+    assert not np.any(vec)
+
+
+def test_extract_features_combines_normalized_spatial_and_global_groups():
+    img = np.zeros((128, 128), dtype=np.uint8)
+    img[32:96, 60:68] = 255
+    img[60:68, 32:96] = 255
+    vec = extract_features(img)
+    spatial_end = SPATIAL_ORIENTATION_FEATURE_DIM
+    density_end = spatial_end + SPATIAL_DENSITY_FEATURE_DIM
+    spatial_histogram = vec[:spatial_end]
+    density = vec[spatial_end:density_end]
+    global_histogram = vec[density_end:]
+
+    assert vec.shape == (FEATURE_DIM,)
+    assert FEATURE_DIM == (
+        SPATIAL_ORIENTATION_FEATURE_DIM
+        + SPATIAL_DENSITY_FEATURE_DIM
+        + GLOBAL_ORIENTATION_FEATURE_DIM
+    )
+    assert global_histogram.shape == (ORIENTATION_HISTOGRAM_BINS,)
+    assert np.all(np.isfinite(vec))
+    assert np.all(vec >= 0)
+    assert spatial_histogram.sum() == pytest.approx(1.0 / 3.0)
+    assert density.sum() == pytest.approx(1.0 / 3.0)
+    assert global_histogram.sum() == pytest.approx(1.0 / 3.0)
+    assert np.count_nonzero(global_histogram) >= 2
+
+
+def test_extract_features_has_fixed_size_and_is_deterministic():
+    rng = np.random.default_rng(42)
+    first = rng.integers(0, 256, size=(128, 128), dtype=np.uint8)
+    second = np.indices((128, 128)).sum(axis=0).astype(np.uint8) % 2 * 255
+    first_vec = extract_features(first)
+    second_vec = extract_features(second)
+
+    assert first_vec.shape == second_vec.shape == (FEATURE_DIM,)
+    assert np.array_equal(first_vec, extract_features(first))
+    assert np.array_equal(second_vec, extract_features(second))
 
 
 def test_gaussian_blur_preserves_shape_and_smooths_noise():
