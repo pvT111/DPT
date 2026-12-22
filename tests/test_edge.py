@@ -7,6 +7,7 @@ import pytest
 
 from src.features.edge import (
     compute_edge_map,
+    compute_sobel_gradients,
     extract_features,
     gaussian_blur,
 )
@@ -44,6 +45,41 @@ def test_canny_detects_clear_square_boundary():
     edge_map = compute_edge_map(img)
     assert np.count_nonzero(edge_map) > 0
     assert set(np.unique(edge_map)).issubset({0, 255})
+
+
+@pytest.mark.parametrize(
+    ("edge_axis", "expected_orientation"),
+    [("horizontal", np.pi / 2), ("vertical", 0.0)],
+)
+def test_sobel_gradient_detects_edge_orientation(edge_axis, expected_orientation):
+    img = np.zeros((128, 128), dtype=np.uint8)
+    if edge_axis == "horizontal":
+        img[64:, :] = 255
+    else:
+        img[:, 64:] = 255
+
+    dx, dy, magnitude, orientation = compute_sobel_gradients(img)
+    assert dx.shape == dy.shape == magnitude.shape == orientation.shape == img.shape
+    assert all(
+        values.dtype == np.float32
+        for values in (dx, dy, magnitude, orientation)
+    )
+    assert all(
+        np.all(np.isfinite(values))
+        for values in (dx, dy, magnitude, orientation)
+    )
+    assert magnitude[64, 64] > 0
+    assert orientation[64, 64] == pytest.approx(expected_orientation, abs=0.05)
+
+
+def test_sobel_gradients_are_zero_for_uniform_image():
+    img = np.full((128, 128), 127, dtype=np.uint8)
+    dx, dy, magnitude, orientation = compute_sobel_gradients(img)
+    for values in (dx, dy, magnitude, orientation):
+        assert values.shape == img.shape
+        assert values.dtype == np.float32
+        assert np.all(np.isfinite(values))
+        assert not np.any(values)
 
 
 @pytest.mark.parametrize(

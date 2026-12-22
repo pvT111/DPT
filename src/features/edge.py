@@ -36,6 +36,18 @@ def compute_edge_map(image: np.ndarray) -> np.ndarray:
     return cv2.Canny(blurred, CANNY_THRESHOLD_1, CANNY_THRESHOLD_2)
 
 
+def compute_sobel_gradients(
+    image: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return Sobel dx, dy, magnitude, and orientation in radians."""
+    blurred = gaussian_blur(image)
+    dx = cv2.Sobel(blurred, cv2.CV_32F, 1, 0, ksize=3)
+    dy = cv2.Sobel(blurred, cv2.CV_32F, 0, 1, ksize=3)
+    magnitude = cv2.magnitude(dx, dy)
+    orientation = np.arctan2(dy, dx).astype(np.float32)
+    return dx, dy, magnitude, orientation
+
+
 def extract_features(image: np.ndarray) -> np.ndarray:
     """Temporary feature-extraction stub until the feature commits are complete."""
     _validate_image(image)
