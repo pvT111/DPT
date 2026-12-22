@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
@@ -19,6 +20,7 @@ from src.features.edge import (
     SPATIAL_DENSITY_FEATURE_DIM,
     SPATIAL_ORIENTATION_FEATURE_DIM,
     SPATIAL_GRID_SIZE,
+    visualize_edges,
 )
 
 
@@ -79,6 +81,50 @@ def test_extract_features_has_fixed_size_and_is_deterministic():
     assert first_vec.shape == second_vec.shape == (FEATURE_DIM,)
     assert np.array_equal(first_vec, extract_features(first))
     assert np.array_equal(second_vec, extract_features(second))
+
+
+def test_visualize_edges_returns_report_image_without_mutating_input():
+    image = np.zeros((128, 128), dtype=np.uint8)
+    image[32:96, 60:68] = 255
+    original = image.copy()
+    report = visualize_edges(image)
+
+    assert report.shape == (2 * (256 + 34), 3 * 256, 3)
+    assert report.dtype == np.uint8
+    assert np.array_equal(image, original)
+
+
+def test_visualize_edges_saves_report_to_requested_path(tmp_path):
+    image = np.zeros((128, 128), dtype=np.uint8)
+    image[32:96, 60:68] = 255
+    output_path = tmp_path / "visualizations" / "edge_report.png"
+    report = visualize_edges(image, save_path=output_path)
+    saved = cv2.imread(str(output_path), cv2.IMREAD_COLOR)
+
+    assert output_path.is_file()
+    assert saved is not None
+    assert saved.shape == report.shape
+    assert np.array_equal(cv2.cvtColor(saved, cv2.COLOR_BGR2RGB), report)
+
+
+@pytest.mark.parametrize(
+    ("image", "error"),
+    [
+        (None, TypeError),
+        (np.zeros((128, 128), dtype=np.float32), TypeError),
+        (np.zeros((128, 128, 3), dtype=np.uint8), ValueError),
+        (np.zeros((64, 64), dtype=np.uint8), ValueError),
+    ],
+)
+def test_visualize_edges_rejects_invalid_input(image, error):
+    with pytest.raises(error):
+        visualize_edges(image)
+
+
+def test_visualize_edges_rejects_unsupported_save_extension(tmp_path):
+    image = np.zeros((128, 128), dtype=np.uint8)
+    with pytest.raises(ValueError, match="supported image extension"):
+        visualize_edges(image, save_path=tmp_path / "report.unsupported")
 
 
 def test_gaussian_blur_preserves_shape_and_smooths_noise():

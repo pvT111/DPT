@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import cv2
 import numpy as np
 
@@ -164,3 +166,145 @@ def extract_features(image: np.ndarray) -> np.ndarray:
     if total > 0.0:
         feature_vector /= total
     return feature_vector
+
+
+def visualize_edges(
+    image: np.ndarray,
+    save_path: str | Path | None = None,
+) -> np.ndarray:
+    """Create an RGB report image of grayscale, blur, Canny, Sobel, and density."""
+    _validate_image(image)
+    if save_path is not None:
+        destination = Path(save_path)
+        extension = destination.suffix.lower()
+        if extension not in {".png", ".jpg", ".jpeg", ".bmp"}:
+            raise ValueError("save_path must use a supported image extension.")
+    else:
+        destination = None
+
+    blurred = gaussian_blur(image)
+    edge_map = cv2.Canny(blurred, CANNY_THRESHOLD_1, CANNY_THRESHOLD_2)
+    _, _, magnitude, orientation = compute_sobel_gradients(image)
+    density = _spatial_edge_density_from_map(edge_map)
+
+    magnitude_max = float(np.max(magnitude))
+    if magnitude_max > 0.0:
+        magnitude_display = np.clip(magnitude / magnitude_max * 255.0, 0, 255).astype(
+            np.uint8
+        )
+    else:
+        magnitude_display = np.zeros(IMAGE_SHAPE, dtype=np.uint8)
+    magnitude_color = cv2.applyColorMap(magnitude_display, cv2.COLORMAP_INFERNO)
+
+    orientation_hue = (
+        np.mod(orientation, np.pi) * (180.0 / np.pi)
+    ).astype(np.uint8)
+    orientation_saturation = np.where(magnitude > 0, 255, 0).astype(np.uint8)
+    orientation_color = cv2.cvtColor(
+        np.stack(
+            (orientation_hue, orientation_saturation, magnitude_display),
+            axis=-1,
+        ),
+        cv2.COLOR_HSV2BGR,
+    )
+
+    density_cells = density.reshape(SPATIAL_GRID_SIZE, SPATIAL_GRID_SIZE)
+    density_max = float(np.max(density_cells))
+    if density_max > 0.0:
+        density_display = np.clip(density_cells / density_max * 255.0, 0, 255).astype(
+            np.uint8
+        )
+    else:
+        density_display = np.zeros(
+            (SPATIAL_GRID_SIZE, SPATIAL_GRID_SIZE), dtype=np.uint8
+        )
+    density_display = cv2.resize(
+        density_display,
+        (IMAGE_SHAPE[1], IMAGE_SHAPE[0]),
+        interpolation=cv2.INTER_NEAREST,
+    )
+    density_color = cv2.applyColorMap(density_display, cv2.COLORMAP_INFERNO)
+    cell_height = IMAGE_SHAPE[0] // SPATIAL_GRID_SIZE
+    cell_width = IMAGE_SHAPE[1] // SPATIAL_GRID_SIZE
+    for row in range(SPATIAL_GRID_SIZE):
+        for col in range(SPATIAL_GRID_SIZE):
+            x = col * cell_width + 3
+            y = row * cell_height + 13
+            cv2.putText(
+                density_color,
+                f"{density_cells[row, col]:.2f}",
+                (x, y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.32,
+                (255, 255, 255),
+                1,
+                cv2.LINE_AA,
+            )
+    for position in range(cell_width, IMAGE_SHAPE[1], cell_width):
+        cv2.line(
+            density_color,
+            (position, 0),
+            (position, IMAGE_SHAPE[0] - 1),
+            (255, 255, 255),
+            1,
+        )
+    for position in range(cell_height, IMAGE_SHAPE[0], cell_height):
+        cv2.line(
+            density_color,
+            (0, position),
+            (IMAGE_SHAPE[1] - 1, position),
+            (255, 255, 255),
+            1,
+        )
+
+    panels = (
+        ("Grayscale Input", cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)),
+        ("Gaussian Blur", cv2.cvtColor(blurred, cv2.COLOR_GRAY2BGR)),
+        ("Canny Edge Map", cv2.cvtColor(edge_map, cv2.COLOR_GRAY2BGR)),
+        ("Gradient Magnitude", magnitude_color),
+        ("Gradient Orientation", orientation_color),
+        ("Spatial Edge Density (4x4)", density_color),
+    )
+    scale = 2
+    panel_width = IMAGE_SHAPE[1] * scale
+    panel_height = IMAGE_SHAPE[0] * scale
+    title_height = 34
+    columns = 3
+    rows = 2
+    report_bgr = np.full(
+        (rows * (panel_height + title_height), columns * panel_width, 3),
+        245,
+        dtype=np.uint8,
+    )
+    for index, (title, panel) in enumerate(panels):
+        row, col = divmod(index, columns)
+        x0 = col * panel_width
+        y0 = row * (panel_height + title_height)
+        cv2.putText(
+            report_bgr,
+            title,
+            (x0 + 8, y0 + 24),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            (25, 25, 25),
+            1,
+            cv2.LINE_AA,
+        )
+        panel = cv2.resize(
+            panel,
+            (panel_width, panel_height),
+            interpolation=cv2.INTER_NEAREST,
+        )
+        report_bgr[
+            y0 + title_height : y0 + title_height + panel_height,
+            x0 : x0 + panel_width,
+        ] = panel
+
+    report_rgb = cv2.cvtColor(report_bgr, cv2.COLOR_BGR2RGB)
+    if destination is not None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        success, encoded = cv2.imencode(destination.suffix.lower(), report_bgr)
+        if not success:
+            raise OSError(f"Could not encode visualization as {destination.suffix}.")
+        encoded.tofile(str(destination))
+    return report_rgb
