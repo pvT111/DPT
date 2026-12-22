@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 from PIL import Image
@@ -18,6 +19,7 @@ from src.dataset_loader import (
 from src.features import edge as edge_mod
 from src.features import gabor as gabor_mod
 from src.features import lbp as lbp_mod
+from src.preprocessing import preprocess_image
 from src.retrieval import distance as dist_mod
 from src.retrieval.fusion import normalize_weights
 from src.retrieval.search import FeatureIndex, search_similar
@@ -138,6 +140,10 @@ def main() -> None:
             st.info(f"Chuẩn hóa: α={alpha:.2f}, β={beta:.2f}, γ={gamma:.2f}")
 
         top_k = st.select_slider("Số lượng kết quả (Top-K)", options=[5, 10, 20], value=10)
+        show_gabor = mode == "gabor" and st.checkbox("Hiển thị đường đặc trưng Gabor")
+        if show_gabor:
+            st.caption("Xanh ngọc · dọc　🟡 Chéo　🩷 Ngang")
+            st.caption("Tối đa 64 nét trên vùng ảnh vuông dùng để tìm kiếm.")
         show_vis = st.checkbox("Hiển thị ảnh tiền xử lý (128×128)", value=True)
 
         st.divider()
@@ -200,7 +206,7 @@ def main() -> None:
         with preview_col:
             if query_display_img is not None:
                 st.subheader("Ảnh truy vấn")
-                st.image(query_display_img, caption=query_caption, width=280)
+                query_preview = st.empty()
 
         if query_source is not None:
             try:
@@ -215,6 +221,9 @@ def main() -> None:
             except Exception as exc:
                 st.error(f"Lỗi khi xử lý truy vấn: {exc}")
                 st.stop()
+
+            preview = gabor_mod.visualize_gabor(search_out["preprocessed_image"]) if show_gabor else query_display_img
+            query_preview.image(preview, caption=query_caption, width=280)
 
             if show_vis:
                 st.subheader("Ảnh sau tiền xử lý chuẩn (128×128 Grayscale)")
@@ -232,21 +241,40 @@ def main() -> None:
             )
 
             results = search_out["results"]
+            if mode == "gabor":
+                query_vec = gabor_mod.extract_features(search_out["preprocessed_image"])
+                gabor_rows = dict(zip(index.image_ids, index.gabor_features))
+                st.caption(
+                    "Tương đồng Gabor so với ảnh truy vấn = (1 − khoảng cách Euclidean / √2) × 100%. "
+                    "Điểm đo độ gần của kết cấu, không phải xác suất cùng loại đối tượng."
+                )
             cols_per_row = 5
             for start_idx in range(0, len(results), cols_per_row):
                 cols = st.columns(cols_per_row)
                 for col, item in zip(cols, results[start_idx : start_idx + cols_per_row]):
                     with col:
+                        distance = item["distance"]
+                        similarity_text = f"{item['similarity'] * 100:.1f}%"
+                        if mode == "gabor":
+                            candidate = gabor_rows[item["image_id"]]
+                            distance = float(np.linalg.norm(query_vec - candidate))
+                            # Vector Gabor không âm, chuẩn L2 bằng 1 nên khoảng cách tối đa là √2.
+                            if not query_vec.any() or not candidate.any():
+                                similarity_text = "Không đủ kết cấu"
+                            else:
+                                percent = 100 * max(0.0, 1 - distance / np.sqrt(2))
+                                similarity_text = f"{percent:.2f}%" if percent < 99.995 or distance == 0 else "&gt;99.99%"
                         res_path = resolve_image_path(item["filepath"])
                         if res_path.is_file():
-                            st.image(str(res_path), width="stretch")
+                            result_img = gabor_mod.visualize_gabor(preprocess_image(res_path)) if show_gabor else str(res_path)
+                            st.image(result_img, width="stretch")
                         st.markdown(
                             f"<div class='cbir-card'>"
                             f"<strong>#{item['rank']}</strong> "
                             f"<span class='cbir-badge'>{item['category']}</span>"
                             f"<div class='cbir-meta'>ID: <code>{item['image_id']}</code><br>"
-                            f"Khoảng cách: <b>{item['distance']:.4f}</b><br>"
-                            f"Tương đồng: <b>{item['similarity'] * 100:.1f}%</b></div>"
+                            f"Khoảng cách: <b>{distance:.4f}</b><br>"
+                            f"Tương đồng: <b>{similarity_text}</b></div>"
                             f"</div>",
                             unsafe_allow_html=True,
                         )
