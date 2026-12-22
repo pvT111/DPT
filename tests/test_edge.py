@@ -1,14 +1,18 @@
-"""[TEMPLATE - Thành viên 2] Unit tests cho module Edge (`src/features/edge.py`)."""
+"""Unit tests for the Edge module's initial Canny implementation."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from src.features.edge import IS_STUB, extract_features
+from src.features.edge import (
+    compute_edge_map,
+    extract_features,
+    gaussian_blur,
+)
 
 
-def test_edge_contract_shape_dtype():
+def test_edge_feature_contract():
     img = np.random.default_rng(0).integers(0, 256, size=(128, 128), dtype=np.uint8)
     vec = extract_features(img)
     assert vec.ndim == 1
@@ -17,7 +21,42 @@ def test_edge_contract_shape_dtype():
     assert np.all(np.isfinite(vec))
 
 
-@pytest.mark.skipif(IS_STUB, reason="TODO (Thành viên 2): Bỏ skip khi cài đặt Edge thật")
-def test_edge_behavior_todo():
-    # TODO (Thành viên 2): Viết test kiểm tra thuật toán Edge (phân biệt biên ngang/dọc, chuẩn hóa, ...)
-    raise NotImplementedError
+def test_gaussian_blur_preserves_shape_and_smooths_noise():
+    img = np.indices((128, 128)).sum(axis=0).astype(np.uint8) % 2 * 255
+    blurred = gaussian_blur(img)
+    assert blurred.shape == img.shape
+    assert blurred.dtype == np.uint8
+    assert blurred.std() < img.std()
+
+
+@pytest.mark.parametrize("value", [0, 255])
+def test_canny_returns_no_edges_for_uniform_images(value):
+    img = np.full((128, 128), value, dtype=np.uint8)
+    edge_map = compute_edge_map(img)
+    assert edge_map.shape == img.shape
+    assert edge_map.dtype == np.uint8
+    assert not np.any(edge_map)
+
+
+def test_canny_detects_clear_square_boundary():
+    img = np.zeros((128, 128), dtype=np.uint8)
+    img[32:96, 32:96] = 255
+    edge_map = compute_edge_map(img)
+    assert np.count_nonzero(edge_map) > 0
+    assert set(np.unique(edge_map)).issubset({0, 255})
+
+
+@pytest.mark.parametrize(
+    ("image", "error"),
+    [
+        (None, TypeError),
+        (np.zeros((128, 128), dtype=np.float32), TypeError),
+        (np.zeros((128, 128, 3), dtype=np.uint8), ValueError),
+        (np.zeros((64, 64), dtype=np.uint8), ValueError),
+        (np.zeros((0, 0), dtype=np.uint8), ValueError),
+    ],
+)
+@pytest.mark.parametrize("operation", [gaussian_blur, compute_edge_map])
+def test_edge_detection_rejects_invalid_images(image, error, operation):
+    with pytest.raises(error):
+        operation(image)
