@@ -10,8 +10,8 @@ __pycache__/
 venv/
 env/
 
-# Dataset & Artifacts (Corel-1K/ gốc giữ local tránh trùng lặp; dataset/corel-1k/, sample_images & metadata.csv được track)
-Corel-1K/
+# Dataset & Artifacts (/Corel-1K/ gốc giữ local tránh trùng lặp; dataset/corel-1k/, sample_images & metadata.csv được track)
+/Corel-1K/
 artifacts/*.npz
 
 # IDE / OS
