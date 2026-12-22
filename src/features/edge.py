@@ -12,6 +12,7 @@ GAUSSIAN_KERNEL_SIZE = (5, 5)
 GAUSSIAN_SIGMA = 1.0
 CANNY_THRESHOLD_1 = 50
 CANNY_THRESHOLD_2 = 150
+ORIENTATION_HISTOGRAM_BINS = 8
 
 
 def _validate_image(image: np.ndarray) -> None:
@@ -46,6 +47,46 @@ def compute_sobel_gradients(
     magnitude = cv2.magnitude(dx, dy)
     orientation = np.arctan2(dy, dx).astype(np.float32)
     return dx, dy, magnitude, orientation
+
+
+def compute_gradient_orientation_histogram(
+    magnitude: np.ndarray,
+    orientation: np.ndarray,
+) -> np.ndarray:
+    """Return an L1-normalized 8-bin histogram of unsigned gradient angles."""
+    if not isinstance(magnitude, np.ndarray) or not isinstance(orientation, np.ndarray):
+        raise TypeError("magnitude and orientation must be NumPy arrays.")
+    if (
+        magnitude.ndim != 2
+        or orientation.ndim != 2
+        or magnitude.size == 0
+        or orientation.size == 0
+    ):
+        raise ValueError("magnitude and orientation must be non-empty 2D arrays.")
+    if magnitude.shape != orientation.shape:
+        raise ValueError("magnitude and orientation must have the same shape.")
+    if not np.issubdtype(magnitude.dtype, np.floating) or not np.issubdtype(
+        orientation.dtype, np.floating
+    ):
+        raise TypeError("magnitude and orientation must have floating-point dtypes.")
+    if not np.all(np.isfinite(magnitude)) or not np.all(np.isfinite(orientation)):
+        raise ValueError("magnitude and orientation must contain only finite values.")
+    if np.any(magnitude < 0):
+        raise ValueError("magnitude values must be non-negative.")
+
+    max_magnitude = float(np.max(magnitude))
+    if max_magnitude == 0.0:
+        return np.zeros(ORIENTATION_HISTOGRAM_BINS, dtype=np.float32)
+
+    unsigned_orientation = np.mod(orientation, np.pi)
+    histogram, _ = np.histogram(
+        unsigned_orientation,
+        bins=ORIENTATION_HISTOGRAM_BINS,
+        range=(0.0, np.pi),
+        weights=magnitude.astype(np.float64) / max_magnitude,
+    )
+    histogram /= histogram.sum()
+    return histogram.astype(np.float32)
 
 
 def extract_features(image: np.ndarray) -> np.ndarray:

@@ -7,9 +7,11 @@ import pytest
 
 from src.features.edge import (
     compute_edge_map,
+    compute_gradient_orientation_histogram,
     compute_sobel_gradients,
     extract_features,
     gaussian_blur,
+    ORIENTATION_HISTOGRAM_BINS,
 )
 
 
@@ -80,6 +82,45 @@ def test_sobel_gradients_are_zero_for_uniform_image():
         assert values.dtype == np.float32
         assert np.all(np.isfinite(values))
         assert not np.any(values)
+
+
+@pytest.mark.parametrize("value", [0, 127, 255])
+def test_orientation_histogram_is_zero_for_images_without_gradient(value):
+    img = np.full((128, 128), value, dtype=np.uint8)
+    _, _, magnitude, orientation = compute_sobel_gradients(img)
+    histogram = compute_gradient_orientation_histogram(magnitude, orientation)
+    assert histogram.shape == (ORIENTATION_HISTOGRAM_BINS,)
+    assert histogram.dtype == np.float32
+    assert np.all(np.isfinite(histogram))
+    assert not np.any(histogram)
+
+
+@pytest.mark.parametrize(
+    ("edge_axis", "expected_bin"),
+    [("vertical", 0), ("horizontal", ORIENTATION_HISTOGRAM_BINS // 2)],
+)
+def test_orientation_histogram_distinguishes_edge_directions(edge_axis, expected_bin):
+    img = np.zeros((128, 128), dtype=np.uint8)
+    if edge_axis == "horizontal":
+        img[64:, :] = 255
+    else:
+        img[:, 64:] = 255
+
+    _, _, magnitude, orientation = compute_sobel_gradients(img)
+    histogram = compute_gradient_orientation_histogram(magnitude, orientation)
+    assert histogram.shape == (ORIENTATION_HISTOGRAM_BINS,)
+    assert histogram.dtype == np.float32
+    assert np.all(histogram >= 0)
+    assert np.all(np.isfinite(histogram))
+    assert histogram.sum() == pytest.approx(1.0)
+    assert histogram[expected_bin] == pytest.approx(1.0)
+
+
+def test_orientation_histogram_rejects_mismatched_gradient_shapes():
+    magnitude = np.ones((128, 128), dtype=np.float32)
+    orientation = np.zeros((64, 64), dtype=np.float32)
+    with pytest.raises(ValueError, match="same shape"):
+        compute_gradient_orientation_histogram(magnitude, orientation)
 
 
 @pytest.mark.parametrize(
