@@ -31,8 +31,8 @@ def _build_filter_bank():
 _FILTER_BANK = _build_filter_bank()
 
 
-def extract_features(image: np.ndarray) -> np.ndarray:
-    """Nhận ảnh xám 128×128, trả 24 cặp (mean, std) của độ lớn đáp ứng."""
+def _magnitudes(image: np.ndarray):
+    """Dùng chung 24 bản đồ phản hồi cho trích xuất và minh họa."""
     if not isinstance(image, np.ndarray) or image.shape != (128, 128):
         raise ValueError("Expected a 128x128 grayscale image.")
     if image.dtype.kind not in "uif" or not np.isfinite(image).all():
@@ -46,10 +46,38 @@ def extract_features(image: np.ndarray) -> np.ndarray:
     pixels -= pixels.mean()
     pixels = pixels.astype(np.float32)
 
-    features = np.empty(FEATURE_DIM, dtype=np.float32)
-    for i, kernel in enumerate(_FILTER_BANK):
+    for kernel in _FILTER_BANK:
         response = cv2.filter2D(pixels, cv2.CV_32F, kernel, borderType=cv2.BORDER_REFLECT_101)
-        magnitude = np.abs(response)
+        yield np.abs(response)
+
+
+def visualize_gabor(image: np.ndarray) -> np.ndarray:
+    """Vẽ hướng vân trội trên ảnh xám uint8 chuẩn, trả ảnh RGB."""
+    canvas = cv2.cvtColor(cv2.resize(image, (512, 512)), cv2.COLOR_GRAY2RGB)
+    # Gộp đáp ứng của từng hướng theo ô 8×8 và lấy trung bình các bước sóng.
+    cells = np.stack([m.reshape(16, 8, 16, 8).mean(axis=(1, 3)) for m in _magnitudes(image)])
+    scores = cells.reshape(len(WAVELENGTHS), N_ORIENTATIONS, 16, 16).mean(axis=0)
+    ranked = np.sort(scores, axis=0)
+    gap = ranked[-1] - ranked[-2]
+    for pos in np.argsort(gap.ravel())[-64:]:
+        y, x = divmod(int(pos), 16)
+        if gap[y, x] <= 1e-6:
+            continue
+        j = int(scores[:, y, x].argmax())
+        # Hướng vân vuông góc với pháp tuyến theta của kernel.
+        theta = j * np.pi / N_ORIENTATIONS
+        dx, dy = round(-14 * np.sin(theta)), round(14 * np.cos(theta))
+        cx, cy = 32 * x + 16, 32 * y + 16
+        color = {0: (64, 245, 255), 3: (255, 103, 177)}.get(j, (255, 202, 80))
+        for rgb, width in (((0, 0, 0), 6), (color, 3)):
+            cv2.line(canvas, (cx-dx, cy-dy), (cx+dx, cy+dy), rgb, width, cv2.LINE_AA)
+    return canvas
+
+
+def extract_features(image: np.ndarray) -> np.ndarray:
+    """Nhận ảnh xám 128×128, trả 24 cặp (mean, std) của độ lớn đáp ứng."""
+    features = np.empty(FEATURE_DIM, dtype=np.float32)
+    for i, magnitude in enumerate(_magnitudes(image)):
         features[2 * i] = magnitude.mean()
         features[2 * i + 1] = magnitude.std()
 
