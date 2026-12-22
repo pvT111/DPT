@@ -13,6 +13,7 @@ GAUSSIAN_SIGMA = 1.0
 CANNY_THRESHOLD_1 = 50
 CANNY_THRESHOLD_2 = 150
 ORIENTATION_HISTOGRAM_BINS = 8
+SPATIAL_GRID_SIZE = 4
 
 
 def _validate_image(image: np.ndarray) -> None:
@@ -87,6 +88,16 @@ def compute_gradient_orientation_histogram(
     )
     histogram /= histogram.sum()
     return histogram.astype(np.float32)
+
+
+def compute_spatial_edge_density(image: np.ndarray) -> np.ndarray:
+    """Return Canny edge-pixel densities in row-major order over a 4x4 grid."""
+    edge_map = compute_edge_map(image)
+    cell_height = IMAGE_SHAPE[0] // SPATIAL_GRID_SIZE
+    cell_width = IMAGE_SHAPE[1] // SPATIAL_GRID_SIZE
+    grid = (SPATIAL_GRID_SIZE, cell_height, SPATIAL_GRID_SIZE, cell_width)
+    cells = (edge_map != 0).reshape(grid)
+    return cells.mean(axis=(1, 3), dtype=np.float32).ravel()
 
 
 def extract_features(image: np.ndarray) -> np.ndarray:

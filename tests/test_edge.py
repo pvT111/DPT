@@ -9,9 +9,11 @@ from src.features.edge import (
     compute_edge_map,
     compute_gradient_orientation_histogram,
     compute_sobel_gradients,
+    compute_spatial_edge_density,
     extract_features,
     gaussian_blur,
     ORIENTATION_HISTOGRAM_BINS,
+    SPATIAL_GRID_SIZE,
 )
 
 
@@ -121,6 +123,31 @@ def test_orientation_histogram_rejects_mismatched_gradient_shapes():
     orientation = np.zeros((64, 64), dtype=np.float32)
     with pytest.raises(ValueError, match="same shape"):
         compute_gradient_orientation_histogram(magnitude, orientation)
+
+
+def test_spatial_edge_density_is_zero_for_image_without_edges():
+    img = np.zeros((128, 128), dtype=np.uint8)
+    density = compute_spatial_edge_density(img)
+    assert density.shape == (SPATIAL_GRID_SIZE**2,)
+    assert density.dtype == np.float32
+    assert not np.any(density)
+
+
+def test_spatial_edge_density_matches_canny_pixel_ratio():
+    img = np.zeros((128, 128), dtype=np.uint8)
+    img[8:24, 8:24] = 255
+    edge_map = compute_edge_map(img)
+    density = compute_spatial_edge_density(img)
+    cell_size = 128 // SPATIAL_GRID_SIZE
+    expected_top_left = np.count_nonzero(edge_map[:cell_size, :cell_size]) / cell_size**2
+
+    assert density.shape == (16,)
+    assert density.dtype == np.float32
+    assert density[0] == pytest.approx(expected_top_left)
+    assert density[0] > 0
+    assert np.all(density[1:] == 0)
+    assert np.all((density >= 0) & (density <= 1))
+    assert np.all(np.isfinite(density))
 
 
 @pytest.mark.parametrize(
