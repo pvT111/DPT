@@ -90,6 +90,12 @@ def compute_gradient_orientation_histogram(
     return histogram.astype(np.float32)
 
 
+def compute_global_edge_histogram(image: np.ndarray) -> np.ndarray:
+    """Compute the global 8-bin edge-orientation histogram for a grayscale image."""
+    _, _, magnitude, orientation = compute_sobel_gradients(image)
+    return compute_gradient_orientation_histogram(magnitude, orientation)
+
+
 def compute_spatial_edge_density(image: np.ndarray) -> np.ndarray:
     """Return Canny edge-pixel densities in row-major order over a 4x4 grid."""
     edge_map = compute_edge_map(image)
