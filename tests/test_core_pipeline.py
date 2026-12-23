@@ -5,6 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from src.features.edge import FEATURE_DIM as EDGE_DIM
+from src.features.gabor import FEATURE_DIM as GABOR_DIM
+from src.features.lbp import FEATURE_DIM as LBP_DIM
 from src.retrieval.fusion import fuse_distances, minmax_normalize, normalize_weights
 from src.retrieval.search import FeatureIndex, search_similar
 
@@ -37,9 +40,9 @@ def test_fusion_weights_and_combination():
 def test_search_excludes_query_image_id_and_returns_top_k():
     rng = np.random.default_rng(12)
     index = FeatureIndex(
-        edge_features=rng.random((5, 128), dtype=np.float32),
-        lbp_features=rng.random((5, 128), dtype=np.float32),
-        gabor_features=rng.random((5, 48), dtype=np.float32),
+        edge_features=rng.random((5, EDGE_DIM), dtype=np.float32),
+        lbp_features=rng.random((5, LBP_DIM), dtype=np.float32),
+        gabor_features=rng.random((5, GABOR_DIM), dtype=np.float32),
         image_ids=np.array(["a_0", "a_1", "b_0", "b_1", "c_0"]),
         filepaths=np.array([f"dataset/corel-1k/{i}.jpg" for i in range(5)]),
         categories=np.array(["a", "a", "b", "b", "c"]),
