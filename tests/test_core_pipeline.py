@@ -52,3 +52,20 @@ def test_search_excludes_query_image_id_and_returns_top_k():
     returned_ids = [r["image_id"] for r in out["results"]]
     assert "a_0" not in returned_ids
     assert len(returned_ids) == 4
+
+
+def test_single_mode_top1_similarity_not_forced_to_100_percent():
+    rng = np.random.default_rng(99)
+    index = FeatureIndex(
+        edge_features=rng.random((3, EDGE_DIM), dtype=np.float32) + 0.5,
+        lbp_features=rng.random((3, LBP_DIM), dtype=np.float32) + 0.5,
+        gabor_features=rng.random((3, GABOR_DIM), dtype=np.float32) + 0.5,
+        image_ids=np.array(["x_0", "x_1", "x_2"]),
+        filepaths=np.array(["0.jpg", "1.jpg", "2.jpg"]),
+        categories=np.array(["x", "x", "x"]),
+    )
+    query_img = rng.integers(0, 256, size=(128, 128), dtype=np.uint8)
+    for mode in ("edge", "lbp", "gabor", "combined"):
+        out = search_similar(query_img, index, mode=mode, top_k=3)
+        top1 = out["results"][0]
+        assert 0.0 < top1["similarity"] < 1.0

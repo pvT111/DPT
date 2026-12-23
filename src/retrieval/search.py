@@ -14,7 +14,7 @@ from src.features.gabor import extract_features as extract_gabor
 from src.features.lbp import extract_features as extract_lbp
 from src.preprocessing import ImageSource, preprocess_image
 from src.retrieval.distance import compute_distance_vector
-from src.retrieval.fusion import fuse_distances, minmax_normalize
+from src.retrieval.fusion import fuse_distances, minmax_normalize, normalize_weights
 
 VALID_MODES = ("edge", "lbp", "gabor", "combined")
 
@@ -49,6 +49,11 @@ class FeatureIndex:
         return len(self.image_ids)
 
 
+def _raw_to_similarity(raw_distances: np.ndarray) -> np.ndarray:
+    """Quy đổi khoảng cách thô sang độ tương đồng (0, 1], tránh bị ép 100% bởi Min-Max."""
+    return 1.0 / (1.0 + np.maximum(0.0, np.asarray(raw_distances, dtype=np.float64)))
+
+
 def search_similar(
     query_source: ImageSource,
     index: FeatureIndex,
@@ -72,21 +77,30 @@ def search_similar(
     else:
         cand_idx = np.arange(len(index))
 
-    # Tính khoảng cách theo chế độ đã chọn
+    # Tính khoảng cách chuẩn hóa để xếp hạng và độ tương đồng từ khoảng cách thô
     if mode == "edge":
         d_edge = compute_distance_vector(extract_edge(gray), index.edge_features[cand_idx], metric="chi_square")
         scores = minmax_normalize(d_edge)
+        similarities = _raw_to_similarity(d_edge)
     elif mode == "lbp":
         d_lbp = compute_distance_vector(extract_lbp(gray), index.lbp_features[cand_idx], metric="chi_square")
         scores = minmax_normalize(d_lbp)
+        similarities = _raw_to_similarity(d_lbp)
     elif mode == "gabor":
         d_gabor = compute_distance_vector(extract_gabor(gray), index.gabor_features[cand_idx], metric="euclidean")
         scores = minmax_normalize(d_gabor)
+        similarities = _raw_to_similarity(d_gabor)
     else:
+        a, b, c = normalize_weights(*weights)
         d_edge = compute_distance_vector(extract_edge(gray), index.edge_features[cand_idx], metric="chi_square")
         d_lbp = compute_distance_vector(extract_lbp(gray), index.lbp_features[cand_idx], metric="chi_square")
         d_gabor = compute_distance_vector(extract_gabor(gray), index.gabor_features[cand_idx], metric="euclidean")
-        scores = fuse_distances(d_edge, d_lbp, d_gabor, alpha=weights[0], beta=weights[1], gamma=weights[2])
+        scores = fuse_distances(d_edge, d_lbp, d_gabor, alpha=a, beta=b, gamma=c)
+        similarities = (
+            a * _raw_to_similarity(d_edge)
+            + b * _raw_to_similarity(d_lbp)
+            + c * _raw_to_similarity(d_gabor)
+        )
 
     # Sắp xếp tăng dần theo khoảng cách và lấy Top-K
     k = min(top_k, len(cand_idx))
@@ -95,15 +109,14 @@ def search_similar(
     results = []
     for rank, pos in enumerate(top_positions, start=1):
         orig_i = int(cand_idx[pos])
-        dist = float(scores[pos])
         results.append(
             {
                 "rank": rank,
                 "image_id": str(index.image_ids[orig_i]),
                 "filepath": str(index.filepaths[orig_i]),
                 "category": str(index.categories[orig_i]),
-                "distance": dist,
-                "similarity": max(0.0, 1.0 - dist),
+                "distance": float(scores[pos]),
+                "similarity": float(similarities[pos]),
             }
         )
 
