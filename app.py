@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import streamlit as st
-from PIL import Image
+from PIL import Image, ImageOps
 
 from src.build_index import DEFAULT_INDEX_PATH, build_feature_index
 from src.dataset_loader import (
@@ -20,7 +20,6 @@ from src.features import edge as edge_mod
 from src.features import gabor as gabor_mod
 from src.features import lbp as lbp_mod
 from src.preprocessing import preprocess_image
-from src.retrieval import distance as dist_mod
 from src.retrieval.fusion import normalize_weights
 from src.retrieval.search import FeatureIndex, search_similar
 
@@ -31,6 +30,8 @@ MODE_OPTIONS = {
     "Gabor (Kết cấu đa hướng)": "gabor",
 }
 
+THUMB_SIZE = (240, 180)
+
 st.set_page_config(
     page_title="CBIR Corel-1K | Edge · LBP · Gabor",
     page_icon="🔍",
@@ -40,26 +41,39 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 1.5rem;
+    }
     .cbir-card {
-        border: 1px solid rgba(128, 128, 128, 0.25);
-        border-radius: 10px;
-        padding: 10px;
-        margin-bottom: 12px;
+        border: 1px solid rgba(128, 128, 128, 0.22);
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin-top: 4px;
+        margin-bottom: 10px;
         background-color: rgba(255, 255, 255, 0.02);
+        min-height: 76px;
+    }
+    .cbir-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 4px;
     }
     .cbir-badge {
         display: inline-block;
-        padding: 2px 8px;
+        padding: 1px 8px;
         border-radius: 999px;
-        font-size: 0.78rem;
+        font-size: 0.75rem;
         font-weight: 600;
         background-color: #1f4e78;
         color: #ffffff;
     }
     .cbir-meta {
-        font-size: 0.82rem;
-        opacity: 0.85;
-        margin-top: 4px;
+        font-size: 0.80rem;
+        line-height: 1.35;
+        opacity: 0.88;
     }
     </style>
     """,
@@ -73,46 +87,49 @@ def get_feature_index(index_path: str) -> FeatureIndex:
     return FeatureIndex.load(index_path)
 
 
-def _active_stubs() -> list[str]:
-    """Check which team modules are still running in stub mode."""
-    stubs: list[str] = []
-    if getattr(edge_mod, "IS_STUB", False):
-        stubs.append("Edge (Thành viên 2)")
-    if getattr(lbp_mod, "IS_STUB", False):
-        stubs.append("LBP (Thành viên 3)")
-    if getattr(gabor_mod, "IS_STUB", False):
-        stubs.append("Gabor (Thành viên 4)")
-    if getattr(dist_mod, "IS_STUB", False):
-        stubs.append("Distance (Thành viên 5)")
-    return stubs
+def _fit_thumbnail(img: Image.Image | np.ndarray, size: tuple[int, int] = THUMB_SIZE) -> Image.Image:
+    """Center-fit any image to a uniform thumbnail size so grid cards align evenly."""
+    pil_img = Image.fromarray(img) if isinstance(img, np.ndarray) else img
+    return ImageOps.fit(pil_img.convert("RGB"), size, method=Image.Resampling.LANCZOS)
+
+
+def _render_feature_previews(gray_128: np.ndarray) -> None:
+    """Render uniform 128x128 square visualizations for preprocessing and 3 feature types."""
+    cols = st.columns(4, gap="medium")
+    cols[0].image(gray_128, caption="Tiền xử lý 128×128 (Gray)", width="stretch")
+
+    if hasattr(edge_mod, "compute_edge_map"):
+        cols[1].image(edge_mod.compute_edge_map(gray_128), caption="Biên Canny (Edge)", width="stretch")
+    else:
+        cols[1].caption("Chưa có bản đồ Edge.")
+
+    if hasattr(lbp_mod, "compute_lbp_map"):
+        lbp_map = lbp_mod.compute_lbp_map(gray_128)
+        max_val = max(1.0, float(np.max(lbp_map)))
+        lbp_vis = np.clip((lbp_map / max_val) * 255.0, 0, 255).astype(np.uint8)
+        cols[2].image(lbp_vis, caption="Mã kết cấu (LBP)", width="stretch")
+    else:
+        cols[2].caption("Chưa có bản đồ LBP.")
+
+    if hasattr(gabor_mod, "visualize_gabor"):
+        cols[3].image(gabor_mod.visualize_gabor(gray_128), caption="Hướng vân (Gabor)", width="stretch")
+    else:
+        cols[3].caption("Chưa có bản đồ Gabor.")
 
 
 def main() -> None:
-    st.title("Hệ thống Tìm kiếm Ảnh Tương tự (CBIR) – Corel-1K")
-    st.caption(
-        "Trích xuất đặc trưng hình dạng & kết cấu (Edge, LBP, Gabor Wavelets) • "
-        "Tiền xử lý chuẩn 128×128 giữ tỷ lệ • Chuẩn hóa khoảng cách Min-Max"
-    )
-
-    stubs = _active_stubs()
-    if stubs:
-        st.info(
-            "Chế độ khung tích hợp song song — các module đang dùng hàm giả (stub): "
-            + ", ".join(stubs)
-            + ". Khi các thành viên merge module thật, chạy lại `python -m src.build_index` để cập nhật chỉ mục."
-        )
+    st.title("Tìm kiếm Ảnh Tương tự (CBIR) – Corel-1K")
+    st.caption("Edge (Hình dạng) · LBP (Kết cấu cục bộ) · Gabor Wavelets (Đa hướng) · Tiền xử lý 128×128")
 
     if not DEFAULT_INDEX_PATH.is_file():
         st.warning(
             f"Chưa tìm thấy file chỉ mục `{DEFAULT_INDEX_PATH.relative_to(PROJECT_ROOT)}`. "
-            "Vui lòng chạy `python -m src.build_index` hoặc bấm nút bên dưới để trích xuất đặc trưng."
+            "Chạy `python -m src.build_index` hoặc bấm nút bên dưới để trích xuất đặc trưng."
         )
         if st.button("Khởi tạo chỉ mục Corel-1K ngay", type="primary"):
             with st.spinner("Đang tiền xử lý và trích xuất đặc trưng cho 1.000 ảnh..."):
                 summary = build_feature_index()
-            st.success(
-                f"Đã lập chỉ mục {summary['num_images']} ảnh trong {summary['indexing_time_sec']:.2f}s."
-            )
+            st.success(f"Đã lập chỉ mục {summary['num_images']} ảnh trong {summary['indexing_time_sec']:.2f}s.")
             st.rerun()
         st.stop()
 
@@ -137,26 +154,25 @@ def main() -> None:
                 st.error("Tổng trọng số phải lớn hơn 0.")
                 st.stop()
             alpha, beta, gamma = normalize_weights(raw_a, raw_b, raw_g)
-            st.info(f"Chuẩn hóa: α={alpha:.2f}, β={beta:.2f}, γ={gamma:.2f}")
+            st.caption(f"Chuẩn hóa: α={alpha:.2f} · β={beta:.2f} · γ={gamma:.2f}")
 
-        top_k = st.select_slider("Số lượng kết quả (Top-K)", options=[5, 10, 20], value=10)
-        show_gabor = mode == "gabor" and st.checkbox("Hiển thị đường đặc trưng Gabor")
+        top_k = st.select_slider("Số kết quả (Top-K)", options=[5, 10, 20], value=10)
+        show_gabor = mode == "gabor" and st.checkbox("Vẽ hướng vân Gabor lên kết quả")
         if show_gabor:
-            st.caption("Xanh ngọc · dọc　🟡 Chéo　🩷 Ngang")
-            st.caption("Tối đa 64 nét trên vùng ảnh vuông dùng để tìm kiếm.")
-        show_vis = st.checkbox("Hiển thị ảnh tiền xử lý (128×128)", value=True)
+            st.caption("Xanh: dọc · Vàng: chéo · Hồng: ngang (tối đa 64 nét).")
+        show_vis = st.checkbox("Xem trực quan 4 bước đặc trưng", value=True)
 
         st.divider()
-        st.markdown(
-            f"**Chỉ mục hiện tại:** {len(index)} ảnh\n\n"
-            f"**Kích thước vector:** Edge `{index.edge_features.shape[1]}` · "
+        st.caption(
+            f"**Chỉ mục:** {len(index)} ảnh\n\n"
+            f"**Số chiều:** Edge `{index.edge_features.shape[1]}` · "
             f"LBP `{index.lbp_features.shape[1]}` · Gabor `{index.gabor_features.shape[1]}`"
         )
 
-    tab_query, tab_eval = st.tabs(["🔎 Tìm kiếm ảnh", "📊 Kết quả đánh giá định lượng"])
+    tab_query, tab_eval = st.tabs(["🔎 Tìm kiếm ảnh", "📊 Đánh giá định lượng"])
 
     with tab_query:
-        input_col, preview_col = st.columns([1.2, 1.8], gap="large")
+        input_col, preview_col = st.columns([1.1, 1.3], gap="large")
 
         query_source = None
         query_display_img = None
@@ -166,20 +182,20 @@ def main() -> None:
         with input_col:
             source_choice = st.radio(
                 "Nguồn ảnh truy vấn",
-                ["Chọn từ ảnh mẫu (sample_images)", "Tải ảnh từ máy tính"],
+                ["Ảnh mẫu (sample_images)", "Tải ảnh từ máy"],
                 horizontal=True,
             )
 
-            if source_choice == "Chọn từ ảnh mẫu (sample_images)":
+            if source_choice == "Ảnh mẫu (sample_images)":
                 samples = list_sample_images(DEFAULT_SAMPLE_DIR)
                 if not samples:
                     st.error("Thư mục `dataset/sample_images/` đang trống.")
                 else:
                     categories = sorted({s["category"] for s in samples})
-                    sel_cat = st.selectbox("Danh mục mẫu", categories)
+                    sel_cat = st.selectbox("Danh mục", categories)
                     cat_samples = [s for s in samples if s["category"] == sel_cat]
                     sel_item = st.selectbox(
-                        "Chọn ảnh mẫu",
+                        "Ảnh mẫu",
                         cat_samples,
                         format_func=lambda item: f"{item['image_id']} ({Path(item['filepath']).name})",
                     )
@@ -187,10 +203,10 @@ def main() -> None:
                     query_source = img_path
                     exclude_id = sel_item["image_id"]
                     query_display_img = Image.open(img_path).convert("RGB")
-                    query_caption = f"Mẫu: {sel_item['image_id']} | Lớp: {sel_item['category']}"
+                    query_caption = f"{sel_item['image_id']} · Lớp: {sel_item['category']}"
             else:
                 uploaded = st.file_uploader(
-                    "Tải lên ảnh truy vấn",
+                    "Chọn tệp ảnh",
                     type=["jpg", "jpeg", "png", "bmp", "webp"],
                 )
                 if uploaded is not None:
@@ -204,9 +220,10 @@ def main() -> None:
                         query_source = None
 
         with preview_col:
-            if query_display_img is not None:
-                st.subheader("Ảnh truy vấn")
-                query_preview = st.empty()
+            st.subheader("Ảnh truy vấn")
+            query_preview = st.empty()
+            if query_display_img is None:
+                st.caption("Vui lòng chọn ảnh mẫu hoặc tải ảnh lên để tìm kiếm.")
 
         if query_source is not None:
             try:
@@ -222,35 +239,31 @@ def main() -> None:
                 st.error(f"Lỗi khi xử lý truy vấn: {exc}")
                 st.stop()
 
-            preview = gabor_mod.visualize_gabor(search_out["preprocessed_image"]) if show_gabor else query_display_img
+            preview = (
+                gabor_mod.visualize_gabor(search_out["preprocessed_image"])
+                if show_gabor
+                else _fit_thumbnail(query_display_img, size=(280, 210))
+            )
             query_preview.image(preview, caption=query_caption, width=280)
 
             if show_vis:
-                st.subheader("Ảnh sau tiền xử lý chuẩn (128×128 Grayscale)")
-                gray_128 = search_out["preprocessed_image"]
-                vis_cols = st.columns(3)
-                vis_cols[0].image(gray_128, caption="Tiền xử lý 128×128 (Grayscale)", width=180)
-                if hasattr(edge_mod, "visualize_edges"):
-                    vis_cols[1].image(edge_mod.visualize_edges(gray_128), caption="Bản đồ biên (Edge)", width=180)
-                if hasattr(lbp_mod, "visualize_lbp"):
-                    vis_cols[2].image(lbp_mod.visualize_lbp(gray_128), caption="Bản đồ kết cấu (LBP)", width=180)
+                with st.expander("Trực quan tiền xử lý & đặc trưng (128×128)", expanded=True):
+                    _render_feature_previews(search_out["preprocessed_image"])
 
-            st.subheader(
-                f"Top-{search_out['top_k']} ảnh tương tự nhất "
-                f"({search_out['query_time_ms']:.2f} ms)"
-            )
+            st.subheader(f"Top-{search_out['top_k']} ảnh tương tự nhất ({search_out['query_time_ms']:.2f} ms)")
 
             results = search_out["results"]
             if mode == "gabor":
                 query_vec = gabor_mod.extract_features(search_out["preprocessed_image"])
                 gabor_rows = dict(zip(index.image_ids, index.gabor_features))
                 st.caption(
-                    "Tương đồng Gabor so với ảnh truy vấn = (1 − khoảng cách Euclidean / √2) × 100%. "
-                    "Điểm đo độ gần của kết cấu, không phải xác suất cùng loại đối tượng."
+                    "Chế độ Gabor quy đổi theo khoảng cách Euclidean trên vector L2: "
+                    "(1 − D / √2) × 100%."
                 )
+
             cols_per_row = 5
             for start_idx in range(0, len(results), cols_per_row):
-                cols = st.columns(cols_per_row)
+                cols = st.columns(cols_per_row, gap="small")
                 for col, item in zip(cols, results[start_idx : start_idx + cols_per_row]):
                     with col:
                         distance = item["distance"]
@@ -258,24 +271,36 @@ def main() -> None:
                         if mode == "gabor":
                             candidate = gabor_rows[item["image_id"]]
                             distance = float(np.linalg.norm(query_vec - candidate))
-                            # Vector Gabor không âm, chuẩn L2 bằng 1 nên khoảng cách tối đa là √2.
                             if not query_vec.any() or not candidate.any():
                                 similarity_text = "Không đủ kết cấu"
                             else:
                                 percent = 100 * max(0.0, 1 - distance / np.sqrt(2))
-                                similarity_text = f"{percent:.2f}%" if percent < 99.995 or distance == 0 else "&gt;99.99%"
+                                similarity_text = (
+                                    f"{percent:.2f}%"
+                                    if percent < 99.995 or distance == 0
+                                    else "&gt;99.99%"
+                                )
+
                         res_path = resolve_image_path(item["filepath"])
                         if res_path.is_file():
-                            result_img = gabor_mod.visualize_gabor(preprocess_image(res_path)) if show_gabor else str(res_path)
-                            st.image(result_img, width="stretch")
+                            if show_gabor:
+                                raw_vis = gabor_mod.visualize_gabor(preprocess_image(res_path))
+                                thumb = _fit_thumbnail(raw_vis)
+                            else:
+                                with Image.open(res_path) as im:
+                                    thumb = _fit_thumbnail(im)
+                            st.image(thumb, width="stretch")
+
                         st.markdown(
                             f"<div class='cbir-card'>"
-                            f"<strong>#{item['rank']}</strong> "
+                            f"<div class='cbir-card-head'>"
+                            f"<strong>#{item['rank']}</strong>"
                             f"<span class='cbir-badge'>{item['category']}</span>"
-                            f"<div class='cbir-meta'>ID: <code>{item['image_id']}</code><br>"
-                            f"Khoảng cách: <b>{distance:.4f}</b><br>"
-                            f"Tương đồng: <b>{similarity_text}</b></div>"
-                            f"</div>",
+                            f"</div>"
+                            f"<div class='cbir-meta'>"
+                            f"<code>{item['image_id']}</code><br>"
+                            f"KC: <b>{distance:.4f}</b> · <b>{similarity_text}</b>"
+                            f"</div></div>",
                             unsafe_allow_html=True,
                         )
 
