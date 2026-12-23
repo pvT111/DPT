@@ -43,6 +43,7 @@ class TestGabor(unittest.TestCase):
                 with self.subTest(period=period, vertical=vertical):
                     vec = gabor.extract_features(stripes(period, vertical))
                     means = vec[:48].reshape(4, 6, 2)[:, :, 0]
+                    # Đỉnh phản hồi phải khớp chu kỳ sọc và góc pháp tuyến (0° cho sọc dọc, 90° cho sọc ngang).
                     peak = np.unravel_index(means.argmax(), means.shape)
                     self.assertEqual(peak, (gabor.WAVELENGTHS.index(period), angle_index))
 
@@ -58,7 +59,9 @@ class TestGabor(unittest.TestCase):
         image[36:60, 68:92] = stripes(8)[:24, :24]
         vec = gabor.extract_features(image)
         for block in (vec[:48], vec[48:]):
+            # Tích vô hướng của khối với chính nó là bình phương chuẩn L2, kỳ vọng bằng 1/2.
             self.assertAlmostEqual(float(block @ block), 0.5, places=5)
+        # Bỏ 48 giá trị toàn ảnh, khôi phục 16 ô để kiểm tra vùng có sọc nằm đúng hàng 1, cột 2 (đếm từ 0).
         energy = np.linalg.norm(vec[48:].reshape(4, 4, 48), axis=2)
         self.assertEqual(np.unravel_index(energy.argmax(), energy.shape), (1, 2))
 
