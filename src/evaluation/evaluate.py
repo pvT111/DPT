@@ -1,18 +1,240 @@
-"""[TODO - Thành viên 5] Chương trình đánh giá định lượng trên Corel-1K.
+import time
 
-Hướng dẫn cho Thành viên 5 (nhánh `feature/distance-eval`):
-1. Nạp `artifacts/features.npz` thông qua `FeatureIndex.load()`.
-2. Triển khai cơ chế Leave-one-out (hoặc chia 20% tập truy vấn) trên 1.000 ảnh Corel-1K.
-3. Đo `Precision@K` (K in {5, 10, 20}), `Recall@K`, `mAP` và thời gian truy vấn trung bình
-   cho 4 chế độ: `edge`, `lbp`, `gabor`, `combined`.
-4. Xuất bảng số liệu và biểu đồ so sánh vào thư mục `artifacts/`.
-"""
+import matplotlib
 
-from __future__ import annotations
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+from src.build_index import DEFAULT_INDEX_PATH
+from src.dataset_loader import PROJECT_ROOT
+from src.evaluation.metrics import (
+    average_precision,
+    mean_average_precision,
+    precision_at_k,
+    recall_at_k,
+)
+from src.retrieval.distance import compute_distance_vector
+from src.retrieval.fusion import fuse_distances, minmax_normalize
+from src.retrieval.search import VALID_MODES, FeatureIndex
+
+CAC_MOC_K = (5, 10, 20)
+TRONG_SO_MAC_DINH = (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+FILE_CSV = PROJECT_ROOT / "artifacts" / "eval_results.csv"
+FILE_BIEU_DO = PROJECT_ROOT / "artifacts" / "eval_comparison.png"
 
 
-def main() -> None:
-    raise NotImplementedError("Thành viên 5 cần cài đặt chương trình đánh giá evaluate.py")
+def tinh_ma_tran_khoang_cach(dac_trung, phep_do, ten_dac_trung):
+    # Khoảng cách (A, B) bằng (B, A) nên chỉ cần tính nửa trên ma trận
+    so_anh = len(dac_trung)
+    ma_tran = np.zeros((so_anh, so_anh), dtype=np.float64)
+    bat_dau = time.perf_counter()
+
+    for i in range(so_anh - 1):
+        cac_kc = compute_distance_vector(dac_trung[i], dac_trung[i + 1 :], metric=phep_do)
+        ma_tran[i, i + 1 :] = cac_kc
+        ma_tran[i + 1 :, i] = cac_kc
+
+        if (i + 1) % 200 == 0 or i == so_anh - 2:
+            da_chay = time.perf_counter() - bat_dau
+            print(f"  [{ten_dac_trung}] {i + 1}/{so_anh - 1} ảnh ({da_chay:.1f}s)")
+
+    return ma_tran
+
+
+def do_thoi_gian_truy_van(index, che_do, so_mau=20, trong_so=TRONG_SO_MAC_DINH):
+    # Lấy đều 20 ảnh đại diện để đo thời gian truy vấn trung bình (ms)
+    so_anh = len(index)
+    chi_so_mau = np.unique(np.linspace(0, so_anh - 1, min(so_mau, so_anh), dtype=int))
+    tong_ms = 0.0
+
+    for idx in chi_so_mau:
+        la_anh_khac = np.ones(so_anh, dtype=bool)
+        la_anh_khac[idx] = False
+
+        t0 = time.perf_counter()
+        if che_do == "edge":
+            d_e = compute_distance_vector(
+                index.edge_features[idx], index.edge_features[la_anh_khac], metric="chi_square"
+            )
+            diem = minmax_normalize(d_e)
+        elif che_do == "lbp":
+            d_l = compute_distance_vector(
+                index.lbp_features[idx], index.lbp_features[la_anh_khac], metric="chi_square"
+            )
+            diem = minmax_normalize(d_l)
+        elif che_do == "gabor":
+            d_g = compute_distance_vector(
+                index.gabor_features[idx], index.gabor_features[la_anh_khac], metric="euclidean"
+            )
+            diem = minmax_normalize(d_g)
+        else:
+            d_e = compute_distance_vector(
+                index.edge_features[idx], index.edge_features[la_anh_khac], metric="chi_square"
+            )
+            d_l = compute_distance_vector(
+                index.lbp_features[idx], index.lbp_features[la_anh_khac], metric="chi_square"
+            )
+            d_g = compute_distance_vector(
+                index.gabor_features[idx], index.gabor_features[la_anh_khac], metric="euclidean"
+            )
+            diem = fuse_distances(
+                d_e, d_l, d_g, alpha=trong_so[0], beta=trong_so[1], gamma=trong_so[2]
+            )
+        _ = np.argsort(diem)
+        tong_ms += (time.perf_counter() - t0) * 1000.0
+
+    return tong_ms / len(chi_so_mau)
+
+
+def danh_gia_mot_che_do(index, che_do, kc_edge, kc_lbp, kc_gabor, trong_so=TRONG_SO_MAC_DINH):
+    so_anh = len(index)
+    danh_muc = index.categories
+
+    ds_dung_sai = []
+    ds_tong_anh_dung = []
+    tong_p = {k: 0.0 for k in CAC_MOC_K}
+    tong_r = {k: 0.0 for k in CAC_MOC_K}
+    ap_theo_lop = {}
+
+    for i in range(so_anh):
+        # Leave-one-out: loại chính ảnh truy vấn ra khỏi danh sách so sánh
+        la_anh_khac = np.ones(so_anh, dtype=bool)
+        la_anh_khac[i] = False
+
+        if che_do == "edge":
+            diem = minmax_normalize(kc_edge[i, la_anh_khac])
+        elif che_do == "lbp":
+            diem = minmax_normalize(kc_lbp[i, la_anh_khac])
+        elif che_do == "gabor":
+            diem = minmax_normalize(kc_gabor[i, la_anh_khac])
+        else:
+            diem = fuse_distances(
+                kc_edge[i, la_anh_khac],
+                kc_lbp[i, la_anh_khac],
+                kc_gabor[i, la_anh_khac],
+                alpha=trong_so[0],
+                beta=trong_so[1],
+                gamma=trong_so[2],
+            )
+
+        # Sắp xếp khoảng cách tăng dần (càng nhỏ càng giống)
+        thu_tu_xep_hang = np.argsort(diem)
+        lop_con_lai = danh_muc[la_anh_khac]
+        lop_truy_van = str(danh_muc[i])
+        anh_dung = lop_con_lai[thu_tu_xep_hang] == lop_truy_van
+        tong_anh_dung = int(np.sum(lop_con_lai == lop_truy_van))
+
+        for k in CAC_MOC_K:
+            tong_p[k] += precision_at_k(anh_dung, k)
+            tong_r[k] += recall_at_k(anh_dung, tong_anh_dung, k)
+
+        ap = average_precision(anh_dung, tong_anh_dung)
+        if lop_truy_van not in ap_theo_lop:
+            ap_theo_lop[lop_truy_van] = []
+        ap_theo_lop[lop_truy_van].append(ap)
+
+        ds_dung_sai.append(anh_dung)
+        ds_tong_anh_dung.append(tong_anh_dung)
+
+    # Gom trung bình các chỉ số của chế độ này
+    dong = {"mode": che_do}
+    for k in CAC_MOC_K:
+        dong[f"Precision@{k}"] = round(tong_p[k] / so_anh, 4)
+    for k in CAC_MOC_K:
+        dong[f"Recall@{k}"] = round(tong_r[k] / so_anh, 4)
+
+    dong["mAP"] = round(mean_average_precision(ds_dung_sai, ds_tong_anh_dung), 4)
+    dong["avg_query_time_ms"] = round(
+        do_thoi_gian_truy_van(index, che_do, so_mau=20, trong_so=trong_so), 2
+    )
+
+    map_theo_lop = {}
+    for lop in sorted(ap_theo_lop.keys()):
+        ds_ap = ap_theo_lop[lop]
+        map_theo_lop[lop] = sum(ds_ap) / len(ds_ap)
+
+    return dong, map_theo_lop
+
+
+def ve_bieu_do_so_sanh(bang_ket_qua, duong_dan_luu):
+    cac_chi_so = ["Precision@5", "Precision@10", "Precision@20", "mAP"]
+    cac_che_do = bang_ket_qua["mode"].tolist()
+    x = np.arange(len(cac_che_do))
+    do_rong = 0.2
+
+    fig, ax = plt.subplots(figsize=(10, 5.5))
+    for i, chi_so in enumerate(cac_chi_so):
+        gia_tri = bang_ket_qua[chi_so].to_numpy(dtype=float)
+        do_lech = (i - (len(cac_chi_so) - 1) / 2.0) * do_rong
+        cac_cot = ax.bar(x + do_lech, gia_tri, do_rong, label=chi_so)
+        for cot in cac_cot:
+            chieu_cao = cot.get_height()
+            ax.annotate(
+                f"{chieu_cao:.2f}",
+                xy=(cot.get_x() + cot.get_width() / 2.0, chieu_cao),
+                xytext=(0, 3),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=7.5,
+            )
+
+    ax.set_title("So sánh hiệu năng truy xuất ảnh Corel-1K (Leave-one-out)", fontsize=12)
+    ax.set_xlabel("Chế độ đặc trưng")
+    ax.set_ylabel("Giá trị chỉ số")
+    ax.set_xticks(x)
+    ax.set_xticklabels(cac_che_do)
+    ax.set_ylim(0.0, min(1.05, float(bang_ket_qua[cac_chi_so].to_numpy().max()) + 0.12))
+    ax.grid(axis="y", linestyle="--", alpha=0.35)
+    ax.legend()
+
+    duong_dan_luu.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(duong_dan_luu, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def main():
+    print(f"Đang nạp chỉ mục từ: {DEFAULT_INDEX_PATH}")
+    index = FeatureIndex.load(DEFAULT_INDEX_PATH)
+    print(
+        f"Đã nạp {len(index)} ảnh "
+        f"(Edge: {index.edge_features.shape[1]}, "
+        f"LBP: {index.lbp_features.shape[1]}, "
+        f"Gabor: {index.gabor_features.shape[1]})"
+    )
+
+    print("\n1/3 Tính ma trận khoảng cách đối xứng...")
+    kc_edge = tinh_ma_tran_khoang_cach(index.edge_features, "chi_square", "Edge")
+    kc_lbp = tinh_ma_tran_khoang_cach(index.lbp_features, "chi_square", "LBP")
+    kc_gabor = tinh_ma_tran_khoang_cach(index.gabor_features, "euclidean", "Gabor")
+
+    print("\n2/3 Chạy đánh giá Leave-one-out cho 4 chế độ...")
+    cac_dong = []
+    map_ket_hop = {}
+    for che_do in VALID_MODES:
+        dong, map_theo_lop = danh_gia_mot_che_do(index, che_do, kc_edge, kc_lbp, kc_gabor)
+        cac_dong.append(dong)
+        if che_do == "combined":
+            map_ket_hop = map_theo_lop
+
+    bang_ket_qua = pd.DataFrame(cac_dong)
+    FILE_CSV.parent.mkdir(parents=True, exist_ok=True)
+    bang_ket_qua.to_csv(FILE_CSV, index=False, encoding="utf-8-sig")
+
+    print("\n3/3 Vẽ biểu đồ so sánh...")
+    ve_bieu_do_so_sanh(bang_ket_qua, FILE_BIEU_DO)
+
+    print("\n=== BẢNG KẾT QUẢ TỔNG HỢP ===")
+    print(bang_ket_qua.to_string(index=False))
+
+    print("\n=== mAP THEO TỪNG LỚP (CHẾ ĐỘ COMBINED) ===")
+    for lop, diem in map_ket_hop.items():
+        print(f"  {lop:<15}: {diem:.4f}")
+
+    print(f"\nĐã lưu CSV: {FILE_CSV}")
+    print(f"Đã lưu biểu đồ: {FILE_BIEU_DO}")
 
 
 if __name__ == "__main__":
