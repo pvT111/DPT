@@ -6,7 +6,9 @@ import numpy as np
 IS_STUB = False
 WAVELENGTHS = (4, 6, 8, 12)
 N_ORIENTATIONS = 6
-FEATURE_DIM = 2 * len(WAVELENGTHS) * N_ORIENTATIONS
+GRID_SIZE = 4
+GLOBAL_DIM = 2 * len(WAVELENGTHS) * N_ORIENTATIONS
+FEATURE_DIM = GLOBAL_DIM * (1 + GRID_SIZE ** 2)
 
 
 def _build_filter_bank():
@@ -74,14 +76,22 @@ def visualize_gabor(image: np.ndarray) -> np.ndarray:
     return canvas
 
 
-def extract_features(image: np.ndarray) -> np.ndarray:
-    """Nhận ảnh xám 128×128, trả 24 cặp (mean, std) của độ lớn đáp ứng."""
-    features = np.empty(FEATURE_DIM, dtype=np.float32)
-    for i, magnitude in enumerate(_magnitudes(image)):
-        features[2 * i] = magnitude.mean()
-        features[2 * i + 1] = magnitude.std()
+def _unit(vector: np.ndarray) -> np.ndarray:
+    norm = np.linalg.norm(vector)
+    return vector / norm if norm else vector
 
-    norm = np.linalg.norm(features)
-    if norm > 0:
-        features /= norm
-    return features
+
+def extract_features(image: np.ndarray) -> np.ndarray:
+    """Ghép 48 giá trị toàn ảnh với 16 × 48 giá trị theo vùng, trọng số 50/50."""
+    global_stats = np.empty(GLOBAL_DIM, dtype=np.float32)
+    local_stats = np.empty((GRID_SIZE, GRID_SIZE, GLOBAL_DIM), dtype=np.float32)
+    for i, magnitude in enumerate(_magnitudes(image)):
+        # Lọc trên toàn ảnh trước khi chia ô để tránh tạo biên giả.
+        side = magnitude.shape[0] // GRID_SIZE
+        cells = magnitude.reshape(GRID_SIZE, side, GRID_SIZE, side)
+        global_stats[2*i:2*i+2] = magnitude.mean(), magnitude.std()
+        local_stats[:, :, 2*i] = cells.mean(axis=(1, 3))
+        local_stats[:, :, 2*i+1] = cells.std(axis=(1, 3))
+
+    # Hai khối đóng góp đều vào bình phương khoảng cách Euclidean.
+    return _unit(np.concatenate((_unit(global_stats), _unit(local_stats.ravel()))))

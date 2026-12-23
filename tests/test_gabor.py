@@ -26,7 +26,7 @@ class TestGabor(unittest.TestCase):
     def test_contract(self):
         image = np.random.default_rng(2).integers(256, size=(128, 128), dtype=np.uint8)
         vec = gabor.extract_features(image)
-        self.assertEqual(vec.shape, (48,))
+        self.assertEqual(vec.shape, (816,))
         self.assertEqual(vec.dtype, np.float32)
         self.assertTrue(np.isfinite(vec).all())
         self.assertAlmostEqual(float(np.linalg.norm(vec)), 1, places=5)
@@ -35,14 +35,14 @@ class TestGabor(unittest.TestCase):
     def test_constant(self):
         for value in (0, 127, 255):
             image = np.full((128, 128), value, dtype=np.uint8)
-            np.testing.assert_array_equal(gabor.extract_features(image), np.zeros(48))
+            np.testing.assert_array_equal(gabor.extract_features(image), np.zeros(816))
 
     def test_orientation_and_scale(self):
         for period in (4, 8, 12):
             for vertical, angle_index in ((True, 0), (False, 3)):
                 with self.subTest(period=period, vertical=vertical):
                     vec = gabor.extract_features(stripes(period, vertical))
-                    means = vec.reshape(4, 6, 2)[:, :, 0]
+                    means = vec[:48].reshape(4, 6, 2)[:, :, 0]
                     peak = np.unravel_index(means.argmax(), means.shape)
                     self.assertEqual(peak, (gabor.WAVELENGTHS.index(period), angle_index))
 
@@ -53,13 +53,30 @@ class TestGabor(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gabor.extract_features(image)
 
+    def test_grid_order_and_balance(self):
+        image = np.zeros((128, 128), dtype=np.uint8)
+        image[36:60, 68:92] = stripes(8)[:24, :24]
+        vec = gabor.extract_features(image)
+        for block in (vec[:48], vec[48:]):
+            self.assertAlmostEqual(float(block @ block), 0.5, places=5)
+        energy = np.linalg.norm(vec[48:].reshape(4, 4, 48), axis=2)
+        self.assertEqual(np.unravel_index(energy.argmax(), energy.shape), (1, 2))
+
+    def test_visualization_keeps_input(self):
+        image = stripes(8).astype(np.uint8)
+        original = image.copy()
+        rgb = gabor.visualize_gabor(image)
+        np.testing.assert_array_equal(image, original)
+        self.assertEqual(rgb.shape, (512, 512, 3))
+        self.assertTrue(np.any(rgb[:, :, 0] != rgb[:, :, 1]))
+
     def test_speed(self):
         images = np.random.default_rng(4).integers(256, size=(20, 128, 128), dtype=np.uint8)
         gabor.extract_features(images[0])
         start = perf_counter()
         results = [gabor.extract_features(image) for image in images]
         elapsed = perf_counter() - start
-        self.assertEqual(np.shape(results), (20, 48))
+        self.assertEqual(np.shape(results), (20, 816))
         print(f"Gabor: {elapsed:.3f} s / 20 images, {elapsed * 50:.2f} ms/image")
 
 

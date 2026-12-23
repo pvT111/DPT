@@ -82,7 +82,7 @@ st.markdown(
 
 
 @st.cache_resource
-def get_feature_index(index_path: str) -> FeatureIndex:
+def get_feature_index(index_path: str, modified_ns: int) -> FeatureIndex:
     """Load precomputed .npz feature index once per Streamlit server lifecycle."""
     return FeatureIndex.load(index_path)
 
@@ -134,7 +134,7 @@ def main() -> None:
         st.stop()
 
     try:
-        index = get_feature_index(str(DEFAULT_INDEX_PATH))
+        index = get_feature_index(str(DEFAULT_INDEX_PATH), DEFAULT_INDEX_PATH.stat().st_mtime_ns)
     except Exception as exc:
         st.error(f"Không thể nạp file chỉ mục `{DEFAULT_INDEX_PATH}`: {exc}")
         st.stop()
@@ -253,14 +253,6 @@ def main() -> None:
             st.subheader(f"Top-{search_out['top_k']} ảnh tương tự nhất ({search_out['query_time_ms']:.2f} ms)")
 
             results = search_out["results"]
-            if mode == "gabor":
-                query_vec = gabor_mod.extract_features(search_out["preprocessed_image"])
-                gabor_rows = dict(zip(index.image_ids, index.gabor_features))
-                st.caption(
-                    "Chế độ Gabor quy đổi theo khoảng cách Euclidean trên vector L2: "
-                    "(1 − D / √2) × 100%."
-                )
-
             cols_per_row = 5
             for start_idx in range(0, len(results), cols_per_row):
                 cols = st.columns(cols_per_row, gap="small")
@@ -268,19 +260,6 @@ def main() -> None:
                     with col:
                         distance = item["distance"]
                         similarity_text = f"{item['similarity'] * 100:.1f}%"
-                        if mode == "gabor":
-                            candidate = gabor_rows[item["image_id"]]
-                            distance = float(np.linalg.norm(query_vec - candidate))
-                            if not query_vec.any() or not candidate.any():
-                                similarity_text = "Không đủ kết cấu"
-                            else:
-                                percent = 100 * max(0.0, 1 - distance / np.sqrt(2))
-                                similarity_text = (
-                                    f"{percent:.2f}%"
-                                    if percent < 99.995 or distance == 0
-                                    else "&gt;99.99%"
-                                )
-
                         res_path = resolve_image_path(item["filepath"])
                         if res_path.is_file():
                             if show_gabor:
