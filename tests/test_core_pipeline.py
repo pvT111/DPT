@@ -8,7 +8,12 @@ import pytest
 from src.features.edge import FEATURE_DIM as EDGE_DIM
 from src.features.gabor import FEATURE_DIM as GABOR_DIM
 from src.features.lbp import FEATURE_DIM as LBP_DIM
-from src.retrieval.fusion import fuse_distances, minmax_normalize, normalize_weights
+from src.retrieval.fusion import (
+    compute_ranking_scores,
+    fuse_distances,
+    minmax_normalize,
+    normalize_weights,
+)
 from src.retrieval.search import FeatureIndex, search_similar
 
 
@@ -69,3 +74,31 @@ def test_single_mode_top1_similarity_not_forced_to_100_percent():
         out = search_similar(query_img, index, mode=mode, top_k=3)
         top1 = out["results"][0]
         assert 0.0 < top1["similarity"] < 1.0
+
+
+def test_similarity_decreases_monotonically_with_distance():
+    rng = np.random.default_rng(7)
+    index = FeatureIndex(
+        edge_features=rng.random((12, EDGE_DIM), dtype=np.float32) + 0.1,
+        lbp_features=rng.random((12, LBP_DIM), dtype=np.float32) + 0.1,
+        gabor_features=rng.random((12, GABOR_DIM), dtype=np.float32) + 0.1,
+        image_ids=np.array([f"img_{i}" for i in range(12)]),
+        filepaths=np.array([f"{i}.jpg" for i in range(12)]),
+        categories=np.array(["a"] * 12),
+    )
+    query_img = rng.integers(0, 256, size=(128, 128), dtype=np.uint8)
+    for mode in ("edge", "lbp", "gabor", "combined"):
+        out = search_similar(query_img, index, mode=mode, top_k=10)
+        sims = [r["similarity"] for r in out["results"]]
+        dists = [r["distance"] for r in out["results"]]
+        assert dists == sorted(dists)
+        assert sims == sorted(sims, reverse=True)
+
+
+def test_compute_ranking_scores_validation():
+    d = np.array([1.0, 2.0, 3.0])
+    assert np.allclose(compute_ranking_scores("edge", d_edge=d), [0.0, 0.5, 1.0])
+    with pytest.raises(ValueError):
+        compute_ranking_scores("edge")
+    with pytest.raises(ValueError):
+        compute_ranking_scores("invalid", d_edge=d)

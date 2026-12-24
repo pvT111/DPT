@@ -4,6 +4,15 @@ from __future__ import annotations
 
 import numpy as np
 
+# Ánh xạ cố định phép đo khoảng cách cho từng đặc trưng đơn lẻ
+SINGLE_MODE_METRICS: dict[str, str] = {
+    "edge": "chi_square",
+    "lbp": "chi_square",
+    "gabor": "euclidean",
+}
+DEFAULT_WEIGHTS: tuple[float, float, float] = (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+DEFAULT_TOP_K_OPTIONS: tuple[int, ...] = (5, 10, 20)
+
 
 def minmax_normalize(distances: np.ndarray, eps: float = 1e-12) -> np.ndarray:
     """Đưa vector khoảng cách về đoạn [0, 1]: D_norm = (D - min) / (max - min + eps)."""
@@ -40,3 +49,25 @@ def fuse_distances(
     d_lbp_norm = minmax_normalize(d_lbp)
     d_gabor_norm = minmax_normalize(d_gabor)
     return (a * d_edge_norm) + (b * d_lbp_norm) + (c * d_gabor_norm)
+
+
+def compute_ranking_scores(
+    mode: str,
+    d_edge: np.ndarray | None = None,
+    d_lbp: np.ndarray | None = None,
+    d_gabor: np.ndarray | None = None,
+    weights: tuple[float, float, float] = DEFAULT_WEIGHTS,
+) -> np.ndarray:
+    """Tính vector điểm khoảng cách chuẩn hóa dùng để xếp hạng cho 1 trong 4 chế độ."""
+    if mode in SINGLE_MODE_METRICS:
+        raw_map = {"edge": d_edge, "lbp": d_lbp, "gabor": d_gabor}
+        raw = raw_map[mode]
+        if raw is None:
+            raise ValueError(f"Thiếu vector khoảng cách cho chế độ '{mode}'.")
+        return minmax_normalize(raw)
+    if mode == "combined":
+        if d_edge is None or d_lbp is None or d_gabor is None:
+            raise ValueError("Chế độ 'combined' cần đủ cả d_edge, d_lbp và d_gabor.")
+        alpha, beta, gamma = weights
+        return fuse_distances(d_edge, d_lbp, d_gabor, alpha=alpha, beta=beta, gamma=gamma)
+    raise ValueError(f"Chế độ '{mode}' không hợp lệ.")

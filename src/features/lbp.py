@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 from skimage.feature import local_binary_pattern
 
+from src.preprocessing import TARGET_SIZE
+
 IS_STUB = False
 
 LBP_POINTS = 8
@@ -47,7 +49,10 @@ def compute_lbp_map(
 
 def extract_features(image: np.ndarray) -> np.ndarray:
     """Nhận ảnh grayscale 128x128 đã tiền xử lý, trả về vector đặc trưng LBP 1 chiều."""
-    lbp_map = compute_lbp_map(image)
+    valid_img = _validate_grayscale_image(image)
+    if valid_img.shape != TARGET_SIZE:
+        raise ValueError(f"Expected a {TARGET_SIZE[0]}x{TARGET_SIZE[1]} grayscale image.")
+    lbp_map = compute_lbp_map(valid_img)
     height, width = lbp_map.shape
 
     row_edges = np.linspace(0, height, GRID_ROWS + 1, dtype=int)

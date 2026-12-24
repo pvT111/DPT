@@ -3,6 +3,8 @@
 import cv2
 import numpy as np
 
+from src.preprocessing import TARGET_SIZE
+
 IS_STUB = False
 # Bước sóng λ tính bằng pixel. λ nhỏ ứng với vân dày, tần số không gian bằng 1/λ.
 WAVELENGTHS = (4, 6, 8, 12)
@@ -12,6 +14,15 @@ GRID_SIZE = 4
 GLOBAL_DIM = 2 * len(WAVELENGTHS) * N_ORIENTATIONS
 # 1 toàn ảnh + 16 ô tạo thành (1 + 16) × 48 = 816 chiều.
 FEATURE_DIM = GLOBAL_DIM * (1 + GRID_SIZE ** 2)
+
+# Hằng số cấu hình cho ảnh minh họa hướng vân Gabor (512x512, lưới vẽ 16x16 ô)
+VIS_SIZE = 512
+VIS_GRID_SIZE = 16
+VIS_INPUT_BLOCK = TARGET_SIZE[0] // VIS_GRID_SIZE  # 8 pixel gốc mỗi ô vẽ
+VIS_CELL_PIXELS = VIS_SIZE // VIS_GRID_SIZE        # 32 pixel hiển thị mỗi ô vẽ
+VIS_MAX_STROKES = 64
+VIS_LINE_RADIUS = 14
+VIS_MIN_GAP = 1e-6
 
 
 def _build_filter_bank():
@@ -43,8 +54,8 @@ _FILTER_BANK = _build_filter_bank()
 
 def _magnitudes(image: np.ndarray):
     """Dùng chung 24 bản đồ phản hồi cho trích xuất và minh họa."""
-    if not isinstance(image, np.ndarray) or image.shape != (128, 128):
-        raise ValueError("Expected a 128x128 grayscale image.")
+    if not isinstance(image, np.ndarray) or image.shape != TARGET_SIZE:
+        raise ValueError(f"Expected a {TARGET_SIZE[0]}x{TARGET_SIZE[1]} grayscale image.")
     if image.dtype.kind not in "uif" or not np.isfinite(image).all():
         raise ValueError("Expected finite real pixel values.")
 
@@ -65,28 +76,33 @@ def _magnitudes(image: np.ndarray):
 
 
 def visualize_gabor(image: np.ndarray) -> np.ndarray:
-    """Vẽ hướng vân trội trên ảnh xám uint8 chuẩn, trả ảnh RGB."""
-    canvas = cv2.cvtColor(cv2.resize(image, (512, 512)), cv2.COLOR_GRAY2RGB)
+    """Vẽ hướng vân trội trên ảnh xám chuẩn, trả ảnh RGB uint8."""
     # Gộp đáp ứng của từng hướng theo ô 8×8 và lấy trung bình các bước sóng.
     # Lưới 16×16 ô này chỉ dùng để vẽ. Vector tìm kiếm dùng lưới 4×4 trong extract_features.
-    cells = np.stack([m.reshape(16, 8, 16, 8).mean(axis=(1, 3)) for m in _magnitudes(image)])
-    scores = cells.reshape(len(WAVELENGTHS), N_ORIENTATIONS, 16, 16).mean(axis=0)
+    cells = np.stack([
+        m.reshape(VIS_GRID_SIZE, VIS_INPUT_BLOCK, VIS_GRID_SIZE, VIS_INPUT_BLOCK).mean(axis=(1, 3))
+        for m in _magnitudes(image)
+    ])
+    gray_u8 = np.clip(image, 0, 255).astype(np.uint8)
+    canvas = cv2.cvtColor(cv2.resize(gray_u8, (VIS_SIZE, VIS_SIZE)), cv2.COLOR_GRAY2RGB)
+    scores = cells.reshape(len(WAVELENGTHS), N_ORIENTATIONS, VIS_GRID_SIZE, VIS_GRID_SIZE).mean(axis=0)
     ranked = np.sort(scores, axis=0)
-    # Chênh lệch giữa hai hướng mạnh nhất càng lớn thì hướng trội càng rõ. Chọn tối đa 64 ô.
+    # Chênh lệch giữa hai hướng mạnh nhất càng lớn thì hướng trội càng rõ. Chọn tối đa VIS_MAX_STROKES ô.
     gap = ranked[-1] - ranked[-2]
-    for pos in np.argsort(gap.ravel())[-64:]:
-        y, x = divmod(int(pos), 16)
-        if gap[y, x] <= 1e-6:
+    half_cell = VIS_CELL_PIXELS // 2
+    for pos in np.argsort(gap.ravel())[-VIS_MAX_STROKES:]:
+        y, x = divmod(int(pos), VIS_GRID_SIZE)
+        if gap[y, x] <= VIS_MIN_GAP:
             continue
         j = int(scores[:, y, x].argmax())
         # Hướng vân vuông góc với pháp tuyến theta của kernel.
         theta = j * np.pi / N_ORIENTATIONS
-        dx, dy = round(-14 * np.sin(theta)), round(14 * np.cos(theta))
-        cx, cy = 32 * x + 16, 32 * y + 16
+        dx, dy = round(-VIS_LINE_RADIUS * np.sin(theta)), round(VIS_LINE_RADIUS * np.cos(theta))
+        cx, cy = VIS_CELL_PIXELS * x + half_cell, VIS_CELL_PIXELS * y + half_cell
         # j = 0 ứng với vân dọc (xanh), j = 3 là vân ngang (hồng), còn lại là vân chéo (vàng).
         color = {0: (64, 245, 255), 3: (255, 103, 177)}.get(j, (255, 202, 80))
         for rgb, width in (((0, 0, 0), 6), (color, 3)):
-            cv2.line(canvas, (cx-dx, cy-dy), (cx+dx, cy+dy), rgb, width, cv2.LINE_AA)
+            cv2.line(canvas, (cx - dx, cy - dy), (cx + dx, cy + dy), rgb, width, cv2.LINE_AA)
     return canvas
 
 

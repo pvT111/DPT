@@ -7,7 +7,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-IMAGE_SHAPE = (128, 128)
+from src.preprocessing import TARGET_SIZE
+
+IMAGE_SHAPE = TARGET_SIZE
 GAUSSIAN_KERNEL_SIZE = (5, 5)
 GAUSSIAN_SIGMA = 1.0
 CANNY_THRESHOLD_1 = 50
@@ -47,16 +49,23 @@ def compute_edge_map(image: np.ndarray) -> np.ndarray:
     return cv2.Canny(blurred, CANNY_THRESHOLD_1, CANNY_THRESHOLD_2)
 
 
-def compute_sobel_gradients(
-    image: np.ndarray,
+def _sobel_from_blurred(
+    blurred: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return Sobel dx, dy, magnitude, and orientation in radians."""
-    blurred = gaussian_blur(image)
+    """Compute Sobel dx, dy, magnitude, and orientation from an already-blurred image."""
     dx = cv2.Sobel(blurred, cv2.CV_32F, 1, 0, ksize=3)
     dy = cv2.Sobel(blurred, cv2.CV_32F, 0, 1, ksize=3)
     magnitude = cv2.magnitude(dx, dy)
     orientation = np.arctan2(dy, dx).astype(np.float32)
     return dx, dy, magnitude, orientation
+
+
+def compute_sobel_gradients(
+    image: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return Sobel dx, dy, magnitude, and orientation in radians."""
+    blurred = gaussian_blur(image)
+    return _sobel_from_blurred(blurred)
 
 
 def compute_gradient_orientation_histogram(
@@ -120,8 +129,8 @@ def compute_spatial_edge_density(image: np.ndarray) -> np.ndarray:
 
 def extract_features(image: np.ndarray) -> np.ndarray:
     """Extract a normalized 152D shape descriptor from a grayscale image."""
-    _validate_image(image)
-    _, _, magnitude, orientation = compute_sobel_gradients(image)
+    blurred = gaussian_blur(image)
+    _, _, magnitude, orientation = _sobel_from_blurred(blurred)
 
     cell_height = IMAGE_SHAPE[0] // SPATIAL_GRID_SIZE
     cell_width = IMAGE_SHAPE[1] // SPATIAL_GRID_SIZE
@@ -147,7 +156,7 @@ def extract_features(image: np.ndarray) -> np.ndarray:
                 )
     spatial_histogram = spatial_histograms.ravel()
 
-    edge_map = compute_edge_map(image)
+    edge_map = cv2.Canny(blurred, CANNY_THRESHOLD_1, CANNY_THRESHOLD_2)
     density = _spatial_edge_density_from_map(edge_map)
     density_total = float(density.sum())
     if density_total > 0.0:
@@ -168,6 +177,14 @@ def extract_features(image: np.ndarray) -> np.ndarray:
     return feature_vector
 
 
+def _scale_to_uint8(values: np.ndarray) -> np.ndarray:
+    """Scale a non-negative 2D array to [0, 255] uint8 for heatmap rendering."""
+    max_val = float(np.max(values))
+    if max_val <= 0.0:
+        return np.zeros(values.shape, dtype=np.uint8)
+    return np.clip(values / max_val * 255.0, 0, 255).astype(np.uint8)
+
+
 def visualize_edges(
     image: np.ndarray,
     save_path: str | Path | None = None,
@@ -184,16 +201,10 @@ def visualize_edges(
 
     blurred = gaussian_blur(image)
     edge_map = cv2.Canny(blurred, CANNY_THRESHOLD_1, CANNY_THRESHOLD_2)
-    _, _, magnitude, orientation = compute_sobel_gradients(image)
+    _, _, magnitude, orientation = _sobel_from_blurred(blurred)
     density = _spatial_edge_density_from_map(edge_map)
 
-    magnitude_max = float(np.max(magnitude))
-    if magnitude_max > 0.0:
-        magnitude_display = np.clip(magnitude / magnitude_max * 255.0, 0, 255).astype(
-            np.uint8
-        )
-    else:
-        magnitude_display = np.zeros(IMAGE_SHAPE, dtype=np.uint8)
+    magnitude_display = _scale_to_uint8(magnitude)
     magnitude_color = cv2.applyColorMap(magnitude_display, cv2.COLORMAP_INFERNO)
 
     orientation_hue = (
@@ -209,15 +220,7 @@ def visualize_edges(
     )
 
     density_cells = density.reshape(SPATIAL_GRID_SIZE, SPATIAL_GRID_SIZE)
-    density_max = float(np.max(density_cells))
-    if density_max > 0.0:
-        density_display = np.clip(density_cells / density_max * 255.0, 0, 255).astype(
-            np.uint8
-        )
-    else:
-        density_display = np.zeros(
-            (SPATIAL_GRID_SIZE, SPATIAL_GRID_SIZE), dtype=np.uint8
-        )
+    density_display = _scale_to_uint8(density_cells)
     density_display = cv2.resize(
         density_display,
         (IMAGE_SHAPE[1], IMAGE_SHAPE[0]),

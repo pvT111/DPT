@@ -1,10 +1,19 @@
+"""Các hàm tính khoảng cách giữa vector truy vấn và cơ sở dữ liệu (viết tường minh theo công thức)."""
+
+from __future__ import annotations
+
 import math
+
 import numpy as np
 
 IS_STUB = False
 
 
-def _chuan_hoa_dau_vao(query, database):
+def _chuan_hoa_dau_vao(
+    query: np.ndarray | list[float],
+    database: np.ndarray | list[float] | list[list[float]],
+) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Đưa query về vector 1D và database về ma trận 2D (N x D), kiểm tra khớp số chiều."""
     q = np.asarray(query, dtype=np.float64).ravel()
     db = np.asarray(database, dtype=np.float64)
 
@@ -22,11 +31,16 @@ def _chuan_hoa_dau_vao(query, database):
     raise ValueError(f"Expected 1D or 2D array, got {db.ndim}D.")
 
 
-def chi_square_distance(query, database, eps=1e-10):
+def chi_square_distance(
+    query: np.ndarray | list[float],
+    database: np.ndarray | list[float] | list[list[float]],
+    eps: float = 1e-10,
+) -> float | np.ndarray:
+    """Khoảng cách Chi-square: sum((q_i - db_i)^2 / (q_i + db_i + eps)), dùng cho histogram Edge và LBP."""
     q, db, chi_mot_anh = _chuan_hoa_dau_vao(query, database)
     q_list = q.tolist()
     db_list = db.tolist()
-    ket_qua = []
+    ket_qua: list[float] = []
 
     for anh_db in db_list:
         tong = 0.0
@@ -39,14 +53,18 @@ def chi_square_distance(query, database, eps=1e-10):
         ket_qua.append(tong)
 
     mang_kq = np.array(ket_qua, dtype=np.float64)
-    return mang_kq[0] if chi_mot_anh else mang_kq
+    return float(mang_kq[0]) if chi_mot_anh else mang_kq
 
 
-def euclidean_distance(query, database):
+def euclidean_distance(
+    query: np.ndarray | list[float],
+    database: np.ndarray | list[float] | list[list[float]],
+) -> float | np.ndarray:
+    """Khoảng cách Euclid (L2): sqrt(sum((q_i - db_i)^2)), dùng cho vector Gabor."""
     q, db, chi_mot_anh = _chuan_hoa_dau_vao(query, database)
     q_list = q.tolist()
     db_list = db.tolist()
-    ket_qua = []
+    ket_qua: list[float] = []
 
     for anh_db in db_list:
         tong_binh_phuong = 0.0
@@ -56,14 +74,19 @@ def euclidean_distance(query, database):
         ket_qua.append(math.sqrt(tong_binh_phuong))
 
     mang_kq = np.array(ket_qua, dtype=np.float64)
-    return mang_kq[0] if chi_mot_anh else mang_kq
+    return float(mang_kq[0]) if chi_mot_anh else mang_kq
 
 
-def cosine_distance(query, database, eps=1e-10):
+def cosine_distance(
+    query: np.ndarray | list[float],
+    database: np.ndarray | list[float] | list[list[float]],
+    eps: float = 1e-10,
+) -> float | np.ndarray:
+    """Khoảng cách Cosine: 1 - (q . db) / (||q|| * ||db||), nằm trong [0, 2]."""
     q, db, chi_mot_anh = _chuan_hoa_dau_vao(query, database)
     q_list = q.tolist()
     db_list = db.tolist()
-    ket_qua = []
+    ket_qua: list[float] = []
 
     for anh_db in db_list:
         tich_vo_huong = 0.0
@@ -90,10 +113,15 @@ def cosine_distance(query, database, eps=1e-10):
         ket_qua.append(1.0 - do_tuong_dong)
 
     mang_kq = np.array(ket_qua, dtype=np.float64)
-    return mang_kq[0] if chi_mot_anh else mang_kq
+    return float(mang_kq[0]) if chi_mot_anh else mang_kq
 
 
-def compute_distance_vector(query, database, metric="chi_square"):
+def compute_distance_vector(
+    query: np.ndarray | list[float],
+    database: np.ndarray | list[float] | list[list[float]],
+    metric: str = "chi_square",
+) -> float | np.ndarray:
+    """Hàm điều phối tính khoảng cách theo tên phép đo ('chi_square', 'euclidean', 'cosine')."""
     if metric == "chi_square":
         return chi_square_distance(query, database)
     if metric == "euclidean":

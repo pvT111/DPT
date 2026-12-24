@@ -2,23 +2,19 @@
 
 Dự án tìm kiếm ảnh tương tự theo nội dung (Content-Based Image Retrieval) trên tập dữ liệu **Corel-1K** (1.000 ảnh, 10 danh mục) sử dụng ba nhóm đặc trưng hình dạng và kết cấu (**Edge**, **LBP**, **Gabor Wavelets**).
 
-## Trạng thái hiện tại (Phần khung & lõi của Nhóm trưởng – Tài)
+## Trạng thái hiện tại (Đã tích hợp đầy đủ các module)
 
-- **Đã hoàn thiện (Nhóm trưởng):**
+- **Phần khung & giao diện (Nhóm trưởng – Tài):**
   - `src/dataset_loader.py`, `dataset/metadata.csv`, `dataset/sample_images/` (20 ảnh mẫu, 2 ảnh/lớp)
   - `src/preprocessing.py`: tiền xử lý dùng chung (center-crop giữ tỷ lệ → `128×128` grayscale)
   - `src/build_index.py`: lập chỉ mục toàn bộ Corel-1K lưu vào `artifacts/features.npz`
-  - `src/retrieval/fusion.py`: chuẩn hóa Min-Max và tổ hợp trọng số $\alpha, \beta, \gamma$
+  - `src/retrieval/fusion.py`: chuẩn hóa Min-Max, tính điểm xếp hạng và tổ hợp trọng số $\alpha, \beta, \gamma$
   - `src/retrieval/search.py`: bộ máy tìm kiếm & xếp hạng Top-K
-  - `app.py`: giao diện web Streamlit hoàn chỉnh (chế độ khung tích hợp song song)
-  - `tests/test_preprocessing.py`, `tests/test_core_pipeline.py`
-- **Đã hoàn thiện (Thành viên 2 – Edge):**
-  - `src/features/edge.py`: Gaussian Blur, Canny, Sobel và vector Edge 152 chiều
-  - `tests/test_edge.py`: unit test cho phát hiện biên, đặc trưng và trực quan hóa
-- **Khung chờ các thành viên khác hoàn thiện trên nhánh riêng:**
-  - **Thành viên 3 (`feature/lbp`):** `src/features/lbp.py`, `tests/test_lbp.py`
-  - **Thành viên 4 (`feature/gabor`):** `src/features/gabor.py`, `tests/test_gabor.py`
-  - **Thành viên 5 (`feature/distance-eval`):** `src/retrieval/distance.py`, `src/evaluation/metrics.py`, `src/evaluation/evaluate.py`
+  - `app.py`: giao diện web Streamlit hoàn chỉnh
+- **Đặc trưng Edge (`src/features/edge.py`):** Gaussian Blur, Canny, Sobel và vector Edge 152 chiều
+- **Đặc trưng LBP (`src/features/lbp.py`):** Uniform LBP ($P=8, R=1$) trên lưới $4\times 4$, vector 160 chiều
+- **Đặc trưng Gabor (`src/features/gabor.py`):** Gabor Wavelets 4 bước sóng $\times$ 6 hướng, vector 816 chiều (toàn cục + lưới $4\times 4$)
+- **Khoảng cách & Đánh giá (`src/retrieval/distance.py`, `src/evaluation/`):** Chi-square, Euclidean, Cosine; đánh giá Leave-one-out (`Precision@K`, `Recall@K`, `mAP`) xuất ra `artifacts/eval_results.csv` và `artifacts/eval_comparison.png`
 
 ## Module Edge – Thành viên 2
 
@@ -63,12 +59,17 @@ python -m src.dataset_loader
 python -m src.build_index
 ```
 
-### 4. Chạy kiểm thử phần lõi của Nhóm trưởng
+### 4. Chạy toàn bộ kiểm thử
 ```bash
-pytest tests/test_preprocessing.py tests/test_core_pipeline.py -v
+pytest -v
 ```
 
-### 5. Khởi chạy giao diện web Streamlit
+### 5. Chạy đánh giá định lượng Leave-one-out
+```bash
+python -m src.evaluation.evaluate
+```
+
+### 6. Khởi chạy giao diện web Streamlit
 ```bash
 streamlit run app.py
 ```

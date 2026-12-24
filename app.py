@@ -17,10 +17,10 @@ from src.dataset_loader import (
     resolve_image_path,
 )
 from src.features.edge import compute_edge_map
-from src.features.gabor import visualize_gabor
+from src.features.gabor import VIS_MAX_STROKES, visualize_gabor
 from src.features.lbp import compute_lbp_map
-from src.preprocessing import preprocess_image
-from src.retrieval.fusion import normalize_weights
+from src.preprocessing import TARGET_SIZE, preprocess_image
+from src.retrieval.fusion import DEFAULT_TOP_K_OPTIONS, DEFAULT_WEIGHTS, normalize_weights
 from src.retrieval.search import FeatureIndex, search_similar
 
 MODE_OPTIONS = {
@@ -31,6 +31,10 @@ MODE_OPTIONS = {
 }
 
 THUMB_SIZE = (240, 180)
+QUERY_PREVIEW_SIZE = (280, 210)
+RESULTS_PER_ROW = 5
+DEFAULT_SLIDER_WEIGHTS = (0.34, 0.33, 0.33)
+WEIGHT_SLIDER_STEP = 0.02
 
 st.set_page_config(
     page_title="CBIR Corel-1K | Edge · LBP · Gabor",
@@ -85,24 +89,28 @@ def _render_controls() -> tuple[str, int, tuple[float, float, float], bool, bool
         c1, c2, c3 = st.columns([2.0, 1.4, 1.4], gap="medium")
         mode_label = c1.selectbox("Phương pháp đặc trưng", list(MODE_OPTIONS.keys()), index=0)
         mode = MODE_OPTIONS[mode_label]
-        top_k = c2.select_slider("Số kết quả dùng chung (Top-K)", options=[5, 10, 20], value=10)
+        top_k = c2.select_slider(
+            "Số kết quả dùng chung (Top-K)",
+            options=list(DEFAULT_TOP_K_OPTIONS),
+            value=DEFAULT_TOP_K_OPTIONS[1],
+        )
         with c3:
             show_vis = st.checkbox("Xem bước tiền xử lý & đặc trưng", value=True)
             show_gabor = mode == "gabor" and st.checkbox("Vẽ hướng vân Gabor lên kết quả")
 
-        alpha, beta, gamma = 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0
+        alpha, beta, gamma = DEFAULT_WEIGHTS
         if mode == "combined":
             w1, w2, w3 = st.columns(3, gap="medium")
-            raw_a = w1.slider("α (Edge – Hình dạng)", 0.0, 1.0, 0.34, 0.02)
-            raw_b = w2.slider("β (LBP – Kết cấu cục bộ)", 0.0, 1.0, 0.33, 0.02)
-            raw_g = w3.slider("γ (Gabor – Đa hướng)", 0.0, 1.0, 0.33, 0.02)
+            raw_a = w1.slider("α (Edge – Hình dạng)", 0.0, 1.0, DEFAULT_SLIDER_WEIGHTS[0], WEIGHT_SLIDER_STEP)
+            raw_b = w2.slider("β (LBP – Kết cấu cục bộ)", 0.0, 1.0, DEFAULT_SLIDER_WEIGHTS[1], WEIGHT_SLIDER_STEP)
+            raw_g = w3.slider("γ (Gabor – Đa hướng)", 0.0, 1.0, DEFAULT_SLIDER_WEIGHTS[2], WEIGHT_SLIDER_STEP)
             if raw_a + raw_b + raw_g <= 1e-12:
                 st.error("Tổng 3 trọng số phải lớn hơn 0.")
                 st.stop()
             alpha, beta, gamma = normalize_weights(raw_a, raw_b, raw_g)
             st.caption(f"Trọng số chuẩn hóa: α = {alpha:.2f} · β = {beta:.2f} · γ = {gamma:.2f}")
         elif show_gabor:
-            st.caption("Hướng vân Gabor: Xanh (dọc) · Vàng (chéo) · Hồng (ngang), tối đa 64 nét.")
+            st.caption(f"Hướng vân Gabor: Xanh (dọc) · Vàng (chéo) · Hồng (ngang), tối đa {VIS_MAX_STROKES} nét.")
 
     return mode, top_k, (alpha, beta, gamma), show_vis, show_gabor
 
@@ -147,8 +155,9 @@ def _select_query_image() -> tuple[object | None, Image.Image | None, str | None
 
 
 def _render_feature_previews(gray_128: np.ndarray, mode: str) -> None:
-    """Hiển thị bước tiền xử lý 128x128 và riêng đặc trưng của chế độ đang chọn."""
-    panels: list[tuple[str, np.ndarray]] = [("Tiền xử lý 128×128 (Gray)", gray_128)]
+    """Hiển thị bước tiền xử lý chuẩn và riêng đặc trưng của chế độ đang chọn."""
+    size_label = f"{TARGET_SIZE[0]}×{TARGET_SIZE[1]}"
+    panels: list[tuple[str, np.ndarray]] = [(f"Tiền xử lý {size_label} (Gray)", gray_128)]
     if mode in ("edge", "combined"):
         panels.append(("Biên Canny (Edge)", compute_edge_map(gray_128)))
     if mode in ("lbp", "combined"):
@@ -156,7 +165,7 @@ def _render_feature_previews(gray_128: np.ndarray, mode: str) -> None:
     if mode in ("gabor", "combined"):
         panels.append(("Hướng vân (Gabor)", visualize_gabor(gray_128)))
 
-    with st.expander("Bước tiền xử lý & đặc trưng đang chọn (128×128)", expanded=True):
+    with st.expander(f"Bước tiền xử lý & đặc trưng đang chọn ({size_label})", expanded=True):
         cols = st.columns(4, gap="medium")
         for col, (caption, img) in zip(cols, panels):
             col.image(img, caption=caption, width="stretch")
@@ -164,10 +173,9 @@ def _render_feature_previews(gray_128: np.ndarray, mode: str) -> None:
 
 def _render_results(results: list[dict[str, object]], show_gabor: bool) -> None:
     """Hiển thị lưới Top-K kết quả đồng đều bằng container chuẩn Streamlit."""
-    cols_per_row = 5
-    for start_idx in range(0, len(results), cols_per_row):
-        cols = st.columns(cols_per_row, gap="small")
-        for col, item in zip(cols, results[start_idx : start_idx + cols_per_row]):
+    for start_idx in range(0, len(results), RESULTS_PER_ROW):
+        cols = st.columns(RESULTS_PER_ROW, gap="small")
+        for col, item in zip(cols, results[start_idx : start_idx + RESULTS_PER_ROW]):
             with col, st.container(border=True):
                 res_path = resolve_image_path(str(item["filepath"]))
                 if res_path.is_file():
@@ -189,7 +197,7 @@ def main() -> None:
     index = _ensure_index()
     st.title("Tìm kiếm Ảnh Tương tự (CBIR) – Corel-1K")
     st.caption(
-        f"Chỉ mục {len(index)} ảnh (128×128) · "
+        f"Chỉ mục {len(index)} ảnh ({TARGET_SIZE[0]}×{TARGET_SIZE[1]}) · "
         f"Edge ({index.edge_features.shape[1]}D) · "
         f"LBP ({index.lbp_features.shape[1]}D) · "
         f"Gabor ({index.gabor_features.shape[1]}D)"
@@ -226,9 +234,9 @@ def main() -> None:
             preview_img = (
                 visualize_gabor(search_out["preprocessed_image"])
                 if show_gabor
-                else _fit_thumbnail(query_img, size=(280, 210))
+                else _fit_thumbnail(query_img, size=QUERY_PREVIEW_SIZE)
             )
-            query_preview.image(preview_img, caption=query_caption, width=280)
+            query_preview.image(preview_img, caption=query_caption, width=QUERY_PREVIEW_SIZE[0])
 
             if show_vis:
                 _render_feature_previews(search_out["preprocessed_image"], mode)

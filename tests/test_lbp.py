@@ -60,6 +60,9 @@ def test_lbp_invalid_inputs_raise_value_error():
     with pytest.raises(ValueError):
         extract_features(np.array([], dtype=np.uint8))
 
+    with pytest.raises(ValueError):
+        extract_features(np.zeros((64, 64), dtype=np.uint8))
+
     bad_float = np.zeros((128, 128), dtype=np.float32)
     bad_float[0, 0] = np.nan
     with pytest.raises(ValueError):

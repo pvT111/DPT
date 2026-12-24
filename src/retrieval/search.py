@@ -14,7 +14,12 @@ from src.features.gabor import extract_features as extract_gabor
 from src.features.lbp import extract_features as extract_lbp
 from src.preprocessing import ImageSource, preprocess_image
 from src.retrieval.distance import compute_distance_vector
-from src.retrieval.fusion import fuse_distances, minmax_normalize, normalize_weights
+from src.retrieval.fusion import (
+    DEFAULT_WEIGHTS,
+    SINGLE_MODE_METRICS,
+    compute_ranking_scores,
+    normalize_weights,
+)
 
 VALID_MODES = ("edge", "lbp", "gabor", "combined")
 
@@ -59,7 +64,7 @@ def search_similar(
     index: FeatureIndex,
     mode: str = "combined",
     top_k: int = 10,
-    weights: tuple[float, float, float] = (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0),
+    weights: tuple[float, float, float] = DEFAULT_WEIGHTS,
     exclude_image_id: str | None = None,
 ) -> dict[str, object]:
     """Tiền xử lý ảnh truy vấn, tính khoảng cách và trả về Top-K ảnh giống nhất."""
@@ -77,30 +82,30 @@ def search_similar(
     else:
         cand_idx = np.arange(len(index))
 
-    # Tính khoảng cách chuẩn hóa để xếp hạng và độ tương đồng từ khoảng cách thô
-    if mode == "edge":
-        d_edge = compute_distance_vector(extract_edge(gray), index.edge_features[cand_idx], metric="chi_square")
-        scores = minmax_normalize(d_edge)
-        similarities = _raw_to_similarity(d_edge)
-    elif mode == "lbp":
-        d_lbp = compute_distance_vector(extract_lbp(gray), index.lbp_features[cand_idx], metric="chi_square")
-        scores = minmax_normalize(d_lbp)
-        similarities = _raw_to_similarity(d_lbp)
-    elif mode == "gabor":
-        d_gabor = compute_distance_vector(extract_gabor(gray), index.gabor_features[cand_idx], metric="euclidean")
-        scores = minmax_normalize(d_gabor)
-        similarities = _raw_to_similarity(d_gabor)
+    # Tính khoảng cách chuẩn hóa để xếp hạng và độ tương đồng đồng biến với thứ hạng
+    if mode in SINGLE_MODE_METRICS:
+        extractors = {"edge": extract_edge, "lbp": extract_lbp, "gabor": extract_gabor}
+        db_features = {
+            "edge": index.edge_features,
+            "lbp": index.lbp_features,
+            "gabor": index.gabor_features,
+        }
+        q_vec = extractors[mode](gray)
+        raw_d = compute_distance_vector(q_vec, db_features[mode][cand_idx], metric=SINGLE_MODE_METRICS[mode])
+        scores = compute_ranking_scores(mode, **{f"d_{mode}": raw_d})
+        similarities = _raw_to_similarity(raw_d)
     else:
         a, b, c = normalize_weights(*weights)
-        d_edge = compute_distance_vector(extract_edge(gray), index.edge_features[cand_idx], metric="chi_square")
-        d_lbp = compute_distance_vector(extract_lbp(gray), index.lbp_features[cand_idx], metric="chi_square")
-        d_gabor = compute_distance_vector(extract_gabor(gray), index.gabor_features[cand_idx], metric="euclidean")
-        scores = fuse_distances(d_edge, d_lbp, d_gabor, alpha=a, beta=b, gamma=c)
-        similarities = (
-            a * _raw_to_similarity(d_edge)
-            + b * _raw_to_similarity(d_lbp)
-            + c * _raw_to_similarity(d_gabor)
-        )
+        d_edge = compute_distance_vector(extract_edge(gray), index.edge_features[cand_idx], metric=SINGLE_MODE_METRICS["edge"])
+        d_lbp = compute_distance_vector(extract_lbp(gray), index.lbp_features[cand_idx], metric=SINGLE_MODE_METRICS["lbp"])
+        d_gabor = compute_distance_vector(extract_gabor(gray), index.gabor_features[cand_idx], metric=SINGLE_MODE_METRICS["gabor"])
+        scores = compute_ranking_scores("combined", d_edge=d_edge, d_lbp=d_lbp, d_gabor=d_gabor, weights=(a, b, c))
+        # Cộng độ lệch thô nhỏ nhất để % tương đồng luôn giảm dần theo thứ hạng mà không bị ép 100%
+        if d_edge.size:
+            raw_offset = a * float(np.min(d_edge)) + b * float(np.min(d_lbp)) + c * float(np.min(d_gabor))
+        else:
+            raw_offset = 0.0
+        similarities = _raw_to_similarity(raw_offset + scores)
 
     # Sắp xếp tăng dần theo khoảng cách và lấy Top-K
     k = min(top_k, len(cand_idx))

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.preprocessing import preprocess_image
+from src.preprocessing import TARGET_SIZE, preprocess_image
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATASET_DIR = PROJECT_ROOT / "dataset" / "corel-1k"
@@ -28,6 +28,16 @@ def resolve_image_path(filepath: str | Path) -> Path:
     return p if p.is_absolute() else PROJECT_ROOT / p
 
 
+def _build_image_record(cat_dir: Path, img_path: Path) -> dict[str, str]:
+    """Tạo bản ghi metadata thống nhất cho một ảnh hợp lệ."""
+    rel_path = img_path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+    return {
+        "image_id": f"{cat_dir.name}_{img_path.stem}",
+        "filepath": rel_path,
+        "category": cat_dir.name,
+    }
+
+
 def validate_dataset(dataset_dir: str | Path = DEFAULT_DATASET_DIR) -> tuple[list[dict], list[dict]]:
     """Duyệt từng danh mục và kiểm tra tất cả ảnh có đọc/tiền xử lý được không."""
     root = Path(dataset_dir)
@@ -41,16 +51,9 @@ def validate_dataset(dataset_dir: str | Path = DEFAULT_DATASET_DIR) -> tuple[lis
         for img_path in _list_images(cat_dir):
             try:
                 arr = preprocess_image(img_path)
-                if arr.shape != (128, 128):
+                if arr.shape != TARGET_SIZE:
                     raise ValueError(f"Kích thước sau tiền xử lý sai: {arr.shape}")
-                rel_path = img_path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
-                records.append(
-                    {
-                        "image_id": f"{cat_dir.name}_{img_path.stem}",
-                        "filepath": rel_path,
-                        "category": cat_dir.name,
-                    }
-                )
+                records.append(_build_image_record(cat_dir, img_path))
             except Exception as exc:
                 errors.append({"filepath": str(img_path), "error": str(exc)})
 
@@ -81,11 +84,16 @@ def create_sample_images(
 ) -> list[Path]:
     """Sao chép mỗi lớp `per_class` ảnh sang dataset/sample_images/ để test nhanh."""
     root = Path(dataset_dir)
+    if not root.is_dir():
+        raise FileNotFoundError(f"Không tìm thấy thư mục dataset: {root}")
     dest_root = Path(sample_dir)
     copied: list[Path] = []
 
     for cat_dir in sorted(d for d in root.iterdir() if d.is_dir()):
         cat_dest = dest_root / cat_dir.name
+        if cat_dest.is_dir():
+            for old_file in _list_images(cat_dest):
+                old_file.unlink()
         cat_dest.mkdir(parents=True, exist_ok=True)
         for src_file in _list_images(cat_dir)[:per_class]:
             dst_file = cat_dest / src_file.name
@@ -111,13 +119,7 @@ def list_sample_images(sample_dir: str | Path = DEFAULT_SAMPLE_DIR) -> list[dict
     items: list[dict[str, str]] = []
     for cat_dir in sorted(d for d in root.iterdir() if d.is_dir()):
         for img_path in _list_images(cat_dir):
-            items.append(
-                {
-                    "image_id": f"{cat_dir.name}_{img_path.stem}",
-                    "filepath": img_path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix(),
-                    "category": cat_dir.name,
-                }
-            )
+            items.append(_build_image_record(cat_dir, img_path))
     return items
 
 

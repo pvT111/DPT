@@ -71,7 +71,11 @@ class TestGabor(unittest.TestCase):
         rgb = gabor.visualize_gabor(image)
         np.testing.assert_array_equal(image, original)
         self.assertEqual(rgb.shape, (512, 512, 3))
+        self.assertEqual(rgb.dtype, np.uint8)
         self.assertTrue(np.any(rgb[:, :, 0] != rgb[:, :, 1]))
+
+        rgb_from_float = gabor.visualize_gabor(stripes(8))
+        self.assertEqual(rgb_from_float.dtype, np.uint8)
 
     def test_speed(self):
         images = np.random.default_rng(4).integers(256, size=(20, 128, 128), dtype=np.uint8)

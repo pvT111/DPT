@@ -1,40 +1,44 @@
-def precision_at_k(relevant, k):
+"""Các chỉ số đánh giá chất lượng truy xuất ảnh: Precision@K, Recall@K, AP và mAP."""
+
+from __future__ import annotations
+
+from typing import Sequence
+
+
+def _dem_anh_dung_top_k(relevant: Sequence[bool], k: int) -> int:
+    """Đếm số ảnh đúng (cùng lớp) trong K kết quả đầu tiên."""
+    top_k = relevant[:k]
+    so_anh_dung = 0
+    for la_anh_dung in top_k:
+        if bool(la_anh_dung):
+            so_anh_dung += 1
+    return so_anh_dung
+
+
+def precision_at_k(relevant: Sequence[bool], k: int) -> float:
+    """Precision@K = (Số ảnh đúng trong Top-K) / K."""
     if k <= 0:
         raise ValueError("k phải lớn hơn 0")
     if len(relevant) == 0:
         return 0.0
 
-    # Bước 1: Cắt lấy K ảnh đầu tiên
-    top_k = relevant[:k]
-
-    # Bước 2: Đếm số ảnh đúng (True)
-    so_anh_dung = 0
-    for la_anh_dung in top_k:
-        if bool(la_anh_dung):
-            so_anh_dung += 1
-
-    # Bước 3: Chia cho K
+    so_anh_dung = _dem_anh_dung_top_k(relevant, k)
     return float(so_anh_dung / k)
 
 
-def recall_at_k(relevant, total_relevant, k):
+def recall_at_k(relevant: Sequence[bool], total_relevant: int, k: int) -> float:
+    """Recall@K = (Số ảnh đúng trong Top-K) / (Tổng số ảnh cùng lớp trong kho)."""
     if k <= 0:
         raise ValueError("k phải lớn hơn 0")
     if total_relevant <= 0 or len(relevant) == 0:
         return 0.0
 
-    # Bước 1: Cắt lấy K ảnh đầu tiên và đếm số ảnh đúng
-    top_k = relevant[:k]
-    so_anh_dung = 0
-    for la_anh_dung in top_k:
-        if bool(la_anh_dung):
-            so_anh_dung += 1
-
-    # Bước 2: Chia cho tổng số ảnh đúng trong toàn bộ kho
+    so_anh_dung = _dem_anh_dung_top_k(relevant, k)
     return float(so_anh_dung / total_relevant)
 
 
-def average_precision(relevant, total_relevant=None):
+def average_precision(relevant: Sequence[bool], total_relevant: int | None = None) -> float:
+    """AP = (1 / R) * sum(Precision@i * rel_i) với R là tổng số ảnh cùng lớp."""
     if len(relevant) == 0:
         return 0.0
 
@@ -61,7 +65,11 @@ def average_precision(relevant, total_relevant=None):
     return float(tong_precision / total_relevant)
 
 
-def mean_average_precision(relevant_lists, total_relevant_list=None):
+def mean_average_precision(
+    relevant_lists: Sequence[Sequence[bool]],
+    total_relevant_list: Sequence[int] | None = None,
+) -> float:
+    """mAP = trung bình cộng Average Precision trên toàn bộ các truy vấn."""
     if len(relevant_lists) == 0:
         return 0.0
 
