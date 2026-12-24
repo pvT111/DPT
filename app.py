@@ -17,7 +17,7 @@ from src.dataset_loader import (
     resolve_image_path,
 )
 from src.features.edge import compute_edge_map
-from src.features.gabor import VIS_MAX_STROKES, visualize_gabor
+from src.features.gabor import VIS_MAX_STROKES, gabor_response_map, visualize_gabor
 from src.features.lbp import compute_lbp_map
 from src.preprocessing import TARGET_SIZE, preprocess_image
 from src.retrieval.fusion import DEFAULT_TOP_K_OPTIONS, DEFAULT_WEIGHTS, normalize_weights
@@ -163,7 +163,7 @@ def _render_feature_previews(gray_128: np.ndarray, mode: str) -> None:
     if mode in ("lbp", "combined"):
         panels.append(("Mã kết cấu (LBP)", _lbp_preview(gray_128)))
     if mode in ("gabor", "combined"):
-        panels.append(("Hướng vân (Gabor)", visualize_gabor(gray_128)))
+        panels.append(("Gabor Response Map", gabor_response_map(gray_128)))
 
     with st.expander(f"Bước tiền xử lý & đặc trưng đang chọn ({size_label})", expanded=True):
         cols = st.columns(4, gap="medium")

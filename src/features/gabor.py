@@ -75,6 +75,19 @@ def _magnitudes(image: np.ndarray):
         yield np.abs(response)
 
 
+def gabor_response_map(image: np.ndarray) -> np.ndarray:
+    """Ảnh xám minh họa phản hồi mạnh nhất tại mỗi pixel qua 24 bộ lọc."""
+    peak = np.zeros(TARGET_SIZE, dtype=np.float32)
+    for magnitude in _magnitudes(image):
+        np.maximum(peak, magnitude, out=peak)
+
+    # Chỉ co thang để hiển thị. Ảnh phẳng giữ nguyên màu đen.
+    maximum = peak.max()
+    if maximum > 0:
+        peak /= maximum
+    return np.rint(peak * 255).astype(np.uint8)
+
+
 def visualize_gabor(image: np.ndarray) -> np.ndarray:
     """Vẽ hướng vân trội trên ảnh xám chuẩn, trả ảnh RGB uint8."""
     # Gộp đáp ứng của từng hướng theo ô 8×8 và lấy trung bình các bước sóng.

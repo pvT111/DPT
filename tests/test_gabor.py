@@ -77,6 +77,15 @@ class TestGabor(unittest.TestCase):
         rgb_from_float = gabor.visualize_gabor(stripes(8))
         self.assertEqual(rgb_from_float.dtype, np.uint8)
 
+    def test_response_map(self):
+        image = stripes(8).astype(np.uint8)
+        peak = np.max(np.stack(list(gabor._magnitudes(image))), axis=0)
+        result = gabor.gabor_response_map(image)
+        self.assertEqual(result.dtype, np.uint8)
+        self.assertEqual(result.shape, image.shape)
+        np.testing.assert_array_equal(result, np.rint(peak / peak.max() * 255))
+        self.assertFalse(gabor.gabor_response_map(np.full_like(image, 127)).any())
+
     def test_speed(self):
         images = np.random.default_rng(4).integers(256, size=(20, 128, 128), dtype=np.uint8)
         gabor.extract_features(images[0])
